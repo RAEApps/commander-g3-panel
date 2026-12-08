@@ -90,15 +90,29 @@ function codecPanel(address) {
   }
 
   // Calls in progress show as badges by the name.
-  let lines = [], shown = '[]';
+  let lines = [], shown = '[]', alerts = '[]';
   function setLines(all) {
     lines = all.filter(l => l.active);
     const key = JSON.stringify(lines);
     if (key === shown) return;
     shown = key;
-    calls.replaceChildren(...lines.map(l => el('span', `call ${l.ringing ? 'ringing' : l.state === 'Connected' ? 'up' : ''}`, `${l.name}: ${l.state}`)));
+    calls.replaceChildren(...lines.map(l => el('span', `call ${l.ringing ? 'ringing' : l.poor ? 'poor' : l.state === 'Connected' ? 'up' : ''}`, `${l.name}: ${l.state}${l.quality && ` · ${l.quality}`}`)));
+    // Leave the banner alone when only the readings change, so that it can be clicked.
+    const now = JSON.stringify(lines.map(l => [l.name, l.ringing, l.poor]));
+    if (now === alerts) return;
+    alerts = now;
+    const bad = lines.filter(l => l.poor).map(l => l.name);
+    const more = bad.some(n => !poorLines.includes(n));
+    poorLines = bad;
+    quiet = quiet.filter(n => bad.includes(n));
     updateRing();
+    if (more && $('ringSound').checked) tones([[0, 520], [.3, 520]]);
   }
+  // Poor calls stay in the banner until they improve or end, or it's clicked.
+  let poorLines = [], quiet = [];
+  const poor = () => poorLines.filter(n => !quiet.includes(n));
+  const dismissPoor = () => { quiet = poorLines; updateRing(); };
+
   // Dropped calls stay in the banner until it's clicked.
   let drops = [];
   function setDrops(all) {
@@ -469,14 +483,14 @@ function codecPanel(address) {
     setActive(false);
     root.remove();
   };
-  return { root, render, connect, disconnect, remove, setEntry, inCall, dropped, ringing, name: () => name.textContent };
+  return { root, render, connect, disconnect, remove, setEntry, inCall, dropped, ringing, poor, dismissPoor, name: () => name.textContent };
 }
 
 // The stack of codecs, and the phonebook they're chosen from.
 const panels = new Map();
 let book = { entries: [], stack: [] };
 
-// Incoming and dropped calls show in a banner, and sound unless that's turned off.
+// Incoming, dropped and poor calls show in a banner, and sound unless that's turned off.
 let audio, ringTimer;
 const beep = () => tones([[0, 880], [.25, 660]]);
 function tones(list) {
@@ -496,12 +510,20 @@ function tones(list) {
 function updateRing() {
   const who = [...panels.values()].filter(p => p.ringing().length);
   const lost = [...panels].filter(([, p]) => p.dropped().length);
-  $('incoming').hidden = who.length + lost.length === 0;
+  const weak = [...panels.values()].filter(p => p.poor().length);
+  $('incoming').hidden = who.length + lost.length + weak.length === 0;
   $('incoming').replaceChildren(...who.map(p => action(`Incoming call: ${p.name()} (${p.ringing().join(', ')})`,
     () => p.root.scrollIntoView({ block: 'center' }))), ...lost.map(([address, p]) => {
     const b = action(`Call dropped: ${p.name()} (${p.dropped().join(', ')}) ✕`, () => {
       p.root.scrollIntoView({ block: 'center' });
       App.DismissDrops(address);
+    }, 'dropped');
+    b.title = 'Dismiss';
+    return b;
+  }), ...weak.map(p => {
+    const b = action(`Poor call quality: ${p.name()} (${p.poor().join(', ')}) ✕`, () => {
+      p.root.scrollIntoView({ block: 'center' });
+      p.dismissPoor();
     }, 'dropped');
     b.title = 'Dismiss';
     return b;

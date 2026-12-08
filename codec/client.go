@@ -329,7 +329,7 @@ func (c *Client) session(parent context.Context) error {
 	queue := [][]byte{reqDeviceID, reqVersion, reqLineTypes, reqHello}
 	frame, nextFrame := rptp.SyncFrame, byte(0)
 	var tries int
-	var sentAt, lastHello, lastPoll time.Time
+	var sentAt, lastHello, lastPoll, lastQuality time.Time
 	var poll int
 	lastFrame := -1 // of the last reliable message received
 	ticker := time.NewTicker(50 * time.Millisecond)
@@ -373,6 +373,10 @@ func (c *Client) session(parent context.Context) error {
 				frame, nextFrame = nextFrame, (nextFrame+1)%15
 			}
 		case <-ticker.C:
+			if time.Since(lastQuality) >= time.Second {
+				lastQuality = time.Now()
+				c.checkQuality()
+			}
 			if len(queue) == 0 {
 				if time.Since(lastHello) >= helloInterval {
 					queue = append(queue, reqHello)

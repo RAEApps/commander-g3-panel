@@ -47,8 +47,12 @@ type Line struct {
 	State   string `json:"state"`   // empty until known
 	Active  bool   `json:"active"`  // in or setting up a call
 	Ringing bool   `json:"ringing"` // has an incoming call
+	Quality string `json:"quality"` // such as "S99 R99"; empty unless known
+	Poor    bool   `json:"poor"`    // has had poor quality for a while
 
 	kind, instance byte
+	qualitySeen    time.Time // when Quality was last on the codec's screen
+	qualityTurned  time.Time // since when it has disagreed with Poor; zero if it agrees
 }
 
 // newLines builds the line list from the codec's count of each connection type.
