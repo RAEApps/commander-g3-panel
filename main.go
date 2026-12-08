@@ -15,7 +15,7 @@ var assets embed.FS
 func main() {
 	app := newApp()
 	err := wails.Run(&options.App{
-		Title:            "Tieline Commander",
+		Title:            "Commander G3 Panel",
 		Width:            1200,
 		Height:           800,
 		MinWidth:         900,

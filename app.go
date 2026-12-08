@@ -49,7 +49,7 @@ func newApp() *App {
 		a.bookErr = err
 		return a
 	}
-	a.dir = filepath.Join(dir, "TielineCommander")
+	a.dir = filepath.Join(dir, "TielineCommander") // the app's old name, so saved codecs carry over
 	a.book, a.bookErr = loadPhonebook(a.dir)
 	a.log.dir = filepath.Join(a.dir, "logs")
 	a.log.open()
@@ -67,7 +67,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	}
 	answer, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
 		Type:          runtime.QuestionDialog,
-		Title:         "Tieline Commander",
+		Title:         "Commander G3 Panel",
 		Message:       "In a call: " + strings.Join(names, ", ") + ". Are you sure you want to close?",
 		DefaultButton: "No",
 	})
