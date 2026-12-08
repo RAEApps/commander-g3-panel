@@ -23,7 +23,7 @@
   #lcd { margin:0; padding:14px 18px; border-radius:6px; background:#0c2a4d; color:#d9ecff; font:24px/1.35 Consolas,monospace; white-space:pre; min-height:calc(4*1.35em + 28px); min-width:calc(20ch + 36px); }
   #meters { display:flex; gap:18px; justify-content:space-around; }
   .meter { text-align:center; white-space:pre-line; } .bar { display:flex; flex-direction:column-reverse; gap:3px; margin-bottom:6px; }
-  .bar b { width:30px; height:10px; border-radius:2px; background:#2d343c; }
+  .bar b { width:30px; height:9px; border-radius:2px; background:#2d343c; }
   .bar b.lit { background:var(--green); }
   .leds { display:grid; grid-template-columns:auto repeat(4,1fr); gap:8px 12px; align-items:center; justify-items:center; } .leds span:nth-child(5n+1) { justify-self:start; color:var(--dim); }
   .led { width:14px; height:14px; border-radius:50%; background:#2d343c; } .led.lit { background:var(--green); box-shadow:0 0 8px var(--green); }
@@ -34,10 +34,14 @@
   #keypad { display:grid; grid-template-columns:repeat(3,2fr) repeat(2,3fr); gap:8px; } #keypad button { padding:9px 4px; }
   #panel button { background:#2d343c; border-color:var(--line); } #panel button:hover:enabled { background:#3a434d; }
   #panel button:disabled { opacity:.4; cursor:default; }
-  #panel button.hang { background:#7a2527; } #panel button.hang.armed { background:var(--red); }
+  #panel button.hang { background:#7a2527; }
   #controlLabel { display:flex; gap:6px; align-items:center; } #control { width:auto; }
   body.control #controlLabel { color:var(--amber); font-weight:600; }
-  #log { flex:1; min-height:80px; display:flex; flex-direction:column; }
+  #lines { display:grid; grid-template-columns:auto auto 1fr auto auto; gap:8px 14px; align-items:center; }
+  #lines input { width:100%; } #lines button { min-width:86px; }
+  .state { min-width:100px; color:var(--dim); } .state.up { color:var(--green); font-weight:600; } .state.busy { color:var(--amber); font-weight:600; }
+  #panel button.arm { background:var(--red); border-color:var(--red); }
+  #log { flex:1; min-height:110px; display:flex; flex-direction:column; }
   #events { flex:1; overflow:auto; margin:0; font:12px/1.5 Consolas,monospace; color:var(--dim); white-space:pre-wrap; }
 </style>
 </head>
@@ -51,6 +55,7 @@
 </form>
 <div id="error" role="alert"></div>
 <div id="panel" class="stale">
+  <div class="card"><h2>Calls</h2><div id="lines"></div></div>
   <div class="row">
     <div class="card"><h2>Screen</h2><pre id="lcd"></pre>
       <div id="softkeys"></div><div id="wheel"></div></div>

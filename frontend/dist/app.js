@@ -26,33 +26,77 @@ function setControl(on) {
   control = on;
   $('control').checked = on;
   document.body.classList.toggle('control', on);
-  document.querySelectorAll('#panel button').forEach(b => { b.disabled = !on; });
-  if (!on) disarm();
+  document.querySelectorAll('#softkeys button, #wheel button, #keypad button').forEach(b => { b.disabled = !on; });
+  if (!on) {
+    disarm();
+    document.querySelectorAll('#lines button').forEach(b => { b.disabled = true; });
+  }
 }
 
-// Hang Up takes two clicks.
-let armTimer, hang;
+// Dialling and hanging up take two clicks, within 3 seconds, on the same button.
+let armed, armTimer;
 function disarm() {
   clearTimeout(armTimer);
-  if (hang) { hang.classList.remove('armed'); hang.textContent = 'Hang up'; }
+  if (armed) { armed.classList.remove('arm'); armed.textContent = armed.dataset.text; }
+  armed = null;
+}
+function confirmed(b) {
+  if (armed === b) { disarm(); return true; }
+  disarm();
+  armed = b;
+  b.dataset.text = b.textContent;
+  b.textContent = 'Confirm?';
+  b.classList.add('arm');
+  armTimer = setTimeout(disarm, 3000);
+  return false;
 }
 
-async function press(key) {
-  if (!control) return;
-  if (key === 'hangup') {
-    if (!hang.classList.contains('armed')) {
-      hang.classList.add('armed');
-      hang.textContent = 'Confirm?';
-      armTimer = setTimeout(disarm, 3000);
-      return;
-    }
-    disarm();
-  }
+async function attempt(call) {
   try {
-    await window.go.main.App.Press(key);
+    await call();
   } catch (err) {
     notify(String(err));
   }
+}
+
+function press(key, b) {
+  if (control && (key !== 'hangup' || confirmed(b))) attempt(() => window.go.main.App.Press(key));
+}
+
+let lineRows = [], lineNames = '';
+function renderLines(lines) {
+  const names = lines.map(l => l.name).join();
+  if (names !== lineNames) {
+    lineNames = names;
+    disarm();
+    $('lines').replaceChildren();
+    lineRows = lines.map(l => {
+      const row = { state: el('span', 'state'), number: el('input'), dial: el('button', '', 'Dial'), hang: el('button', 'hang', 'Hang up') };
+      row.number.value = l.number;
+      row.number.placeholder = l.name.startsWith('IP') ? 'IP address' : 'Phone number';
+      row.number.setAttribute('aria-label', `${l.name} number`);
+      row.number.addEventListener('input', () => { row.edited = true; disarm(); });
+      row.dial.type = row.hang.type = 'button';
+      row.dial.addEventListener('click', () => {
+        if (confirmed(row.dial)) attempt(() => window.go.main.App.Dial(l.name, row.number.value));
+      });
+      row.hang.addEventListener('click', () => {
+        if (confirmed(row.hang)) attempt(() => window.go.main.App.HangUp(l.name));
+      });
+      $('lines').append(el('b', '', l.name), row.state, row.number, row.dial, row.hang);
+      return row;
+    });
+  }
+  lines.forEach((l, i) => {
+    const row = lineRows[i];
+    row.state.textContent = l.state;
+    row.state.className = 'state' + (l.state === 'Connected' ? ' up' : l.canHang ? ' busy' : '');
+    if (!row.edited && l.number && row.number.value !== l.number && armed !== row.dial) row.number.value = l.number;
+    for (const [b, ok] of [[row.dial, l.canDial], [row.hang, l.canHang]]) {
+      b.disabled = !control || !ok;
+      if (b.disabled && armed === b) disarm();
+    }
+  });
 }
 
 function addKeys(id, keys) {
@@ -61,8 +105,7 @@ function addKeys(id, keys) {
     b.type = 'button';
     b.disabled = true;
     b.dataset.key = key;
-    b.addEventListener('click', () => press(key));
-    if (key === 'hangup') hang = b;
+    b.addEventListener('click', () => press(key, b));
     $(id).append(b);
   }
 }
@@ -120,6 +163,7 @@ function render(s) {
   setStatus(s.status, s.error);
   if (s.control !== control) setControl(s.control);
   $('device').textContent = s.deviceId ? `${s.deviceId} · protocol ${s.version}` : '';
+  renderLines(s.lines || []);
   const p = s.panel;
   $('lcd').textContent = p.lcd.join('\n');
   p.meters.forEach((m, i) => {

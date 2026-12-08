@@ -144,3 +144,21 @@ func (a *App) Press(key string) error {
 	}
 	return c.Press(key)
 }
+
+// Dial calls number on the named line.
+func (a *App) Dial(line, number string) error {
+	c, err := a.current()
+	if err != nil {
+		return err
+	}
+	return c.Dial(line, number)
+}
+
+// HangUp ends the call on the named line.
+func (a *App) HangUp(line string) error {
+	c, err := a.current()
+	if err != nil {
+		return err
+	}
+	return c.HangUp(line)
+}

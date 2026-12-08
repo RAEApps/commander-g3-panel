@@ -8,3 +8,4 @@ frontend/wailsjs/
 *.iq
 *.db
 *.sqlite
+CLAUDE.local.md

@@ -17,7 +17,7 @@ func main() {
 	err := wails.Run(&options.App{
 		Title:            "Tieline Commander",
 		Width:            900,
-		Height:           820,
+		Height:           980,
 		MinWidth:         720,
 		MinHeight:        620,
 		AssetServer:      &assetserver.Options{Assets: assets},

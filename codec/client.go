@@ -1,15 +1,16 @@
-// Package codec monitors and operates a Tieline G3 codec's front panel. Unless
-// control is enabled, the only messages it originates are those listed below,
-// plus acknowledgements.
+// Package codec monitors and operates a Tieline G3 codec. Unless control is
+// enabled, it originates only queries, hellos and acknowledgements.
 package codec
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"tieline-commander/rptp"
@@ -23,9 +24,12 @@ var (
 
 const (
 	helloInterval = 2 * time.Second
+	pollInterval  = 400 * time.Millisecond // between line status queries
 	ackTimeout    = 2 * time.Second
 	maxTries      = 3
 	maxEvents     = 100
+
+	wsaConnRefused = syscall.Errno(10061)
 )
 
 // Status is the connection state.
@@ -52,6 +56,7 @@ type Snapshot struct {
 	DeviceID string  `json:"deviceId"`
 	Version  int     `json:"version"`
 	Panel    Panel   `json:"panel"`
+	Lines    []Line  `json:"lines"`
 	Events   []Event `json:"events"`
 }
 
@@ -87,6 +92,7 @@ func (c *Client) Changed() (Snapshot, bool) {
 	c.dirty = false
 	s := c.snap
 	s.Events = slices.Clone(s.Events)
+	s.Lines = slices.Clone(s.Lines)
 	return s, d
 }
 
@@ -110,6 +116,11 @@ func (c *Client) Press(key string) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.enqueue(msgs)
+}
+
+// enqueue queues a command's messages if control is enabled. c.mu must be held.
+func (c *Client) enqueue(msgs [][]byte) error {
 	if !c.snap.Control || c.snap.Status != Connected {
 		return errors.New("control is not enabled")
 	}
@@ -117,7 +128,7 @@ func (c *Client) Press(key string) error {
 	case c.keys <- msgs:
 		return nil
 	default:
-		return errors.New("codec is busy; key ignored")
+		return errors.New("codec is busy; command ignored")
 	}
 }
 
@@ -145,6 +156,10 @@ func (c *Client) Run(ctx context.Context) {
 func (c *Client) session(parent context.Context) error {
 	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(parent, "tcp", c.addr)
+	if errors.Is(err, wsaConnRefused) {
+		// The codec accepts one controller at a time.
+		return errors.New("codec refused the connection; another controller may be connected to it")
+	}
 	if err != nil {
 		return err
 	}
@@ -157,14 +172,14 @@ func (c *Client) session(parent context.Context) error {
 		}
 	}()
 
-	// Keys pressed before the last connection dropped must not reach this one.
-	// No more can arrive, as Press fails until the status is Connected.
+	// Commands given before the last connection dropped must not reach this one.
+	// No more can arrive, as enqueue fails until the status is Connected.
 	for len(c.keys) > 0 {
 		<-c.keys
 	}
 	c.update(func(s *Snapshot) {
 		s.Panel = newPanel() // never show a previous session's panel as live
-		s.DeviceID, s.Version = "", 0
+		s.DeviceID, s.Version, s.Lines = "", 0, nil
 	})
 
 	msgs := make(chan rptp.Message)
@@ -190,15 +205,16 @@ func (c *Client) session(parent context.Context) error {
 	}
 
 	// The protocol allows one unacknowledged message at a time.
-	queue := [][]byte{reqDeviceID, reqVersion, reqHello}
+	queue := [][]byte{reqDeviceID, reqVersion, reqLineTypes, reqHello}
 	frame, nextFrame := rptp.SyncFrame, byte(0)
 	var tries int
-	var sentAt, lastHello time.Time
+	var sentAt, lastHello, lastPoll time.Time
+	var poll int
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
-		// Take the next key only when idle, so presses stay in order.
+		// Take the next command only when idle, so they stay in order.
 		var keys chan [][]byte
 		if len(queue) == 0 {
 			keys = c.keys
@@ -231,16 +247,24 @@ func (c *Client) session(parent context.Context) error {
 			}
 		case <-ticker.C:
 			if len(queue) == 0 {
-				if time.Since(lastHello) < helloInterval {
+				if time.Since(lastHello) >= helloInterval {
+					queue = append(queue, reqHello)
+				} else if time.Since(lastPoll) >= pollInterval {
+					lastPoll = time.Now()
+					if req := c.statusRequest(poll); req != nil {
+						queue = append(queue, req)
+					}
+					poll++
+				}
+				if len(queue) == 0 {
 					continue
 				}
-				queue = append(queue, reqHello)
 			}
 			if tries > 0 && time.Since(sentAt) < ackTimeout {
 				continue
 			}
-			// A key press is never resent, lest the codec act on it twice.
-			if tries == maxTries || tries > 0 && isKey(queue[0]) {
+			// A command is never resent, lest the codec act on it twice.
+			if tries == maxTries || tries > 0 && isCommand(queue[0]) {
 				return errors.New("codec stopped responding")
 			}
 			if err := send(rptp.Message{Type: rptp.DataR, Frame: frame, Channel: rptp.LocalChannel, Payload: queue[0]}); err != nil {
@@ -248,31 +272,64 @@ func (c *Client) session(parent context.Context) error {
 			}
 			tries++
 			sentAt = time.Now()
-			if &queue[0][0] == &reqHello[0] {
+			if bytes.Equal(queue[0], reqHello) {
 				lastHello = sentAt
 			}
 		}
 	}
 }
 
-// isKey reports whether req is a key press rather than a query or hello.
-func isKey(req []byte) bool {
-	return req[0] == reqHello[0] && req[1] != reqHello[1]
+// isCommand reports whether req operates the codec, unlike a query or hello.
+func isCommand(req []byte) bool {
+	return req[0]&0xC0 == rptp.OpExec && !bytes.Equal(req, reqHello)
+}
+
+// statusRequest returns the nth line status query, cycling through the lines.
+func (c *Client) statusRequest(n int) []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.snap.Lines) == 0 {
+		return nil
+	}
+	return c.snap.Lines[n%len(c.snap.Lines)].statusRequest()
 }
 
 func (c *Client) handleReply(req []byte, m rptp.Message) error {
+	isStatus := req[0] == rptp.OpGet|cmdConnect
 	if m.Type == rptp.Nack {
-		return fmt.Errorf("codec rejected request % x", req)
+		switch {
+		case isCommand(req):
+			c.update(func(s *Snapshot) {
+				s.Error = "the codec rejected that command"
+				s.addEvent(fmt.Sprintf("rejected command % x, reason % x", req, m.Payload))
+			})
+		case isStatus:
+			c.update(func(s *Snapshot) {
+				if l := s.line(req[1], req[2]); l != nil {
+					l.setState(stateUnknown)
+				}
+			})
+		case bytes.Equal(req, reqLineTypes): // no call control
+		default:
+			return fmt.Errorf("codec rejected request % x", req)
+		}
+		return nil
 	}
 	c.update(func(s *Snapshot) {
-		switch req[0] {
-		case reqDeviceID[0]:
+		switch {
+		case isStatus:
+			if l := s.line(req[1], req[2]); l != nil {
+				l.applyStatus(m.Payload)
+			}
+		case bytes.Equal(req, reqDeviceID):
 			s.DeviceID = string(m.Payload)
-		case reqVersion[0]:
+		case bytes.Equal(req, reqVersion):
 			if len(m.Payload) > 0 {
 				s.Version = int(m.Payload[0])
 			}
-		case reqHello[0]:
+		case bytes.Equal(req, reqLineTypes):
+			s.Lines = newLines(m.Payload[:min(len(m.Payload), 6)])
+		case bytes.Equal(req, reqHello):
 			s.Status, s.Error = Connected, ""
 		}
 	})
@@ -286,6 +343,13 @@ func (c *Client) handle(m rptp.Message) {
 	c.update(func(s *Snapshot) {
 		if d, ok := dmlData(m); ok {
 			if d[0] == 10 || s.Panel.apply(d) { // 10: codec asks for our knob positions; never answered
+				return
+			}
+		}
+		if p := m.Payload; p[0]&0x3F == cmdConnect && len(p) >= 4 {
+			if l := s.line(p[1], p[2]); l != nil {
+				l.setState(CallState(p[3]))
+				s.addEvent(l.Name + ": " + l.State)
 				return
 			}
 		}

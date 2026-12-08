@@ -78,7 +78,7 @@ func TestClientIsReadOnlyAndReconnects(t *testing.T) {
 				acked <- m.Frame
 				continue
 			}
-			if !bytes.Equal(m.Payload, reqDeviceID) && !bytes.Equal(m.Payload, reqVersion) && !bytes.Equal(m.Payload, reqHello) {
+			if m.Payload[0]&0xC0 != rptp.OpGet && !bytes.Equal(m.Payload, reqHello) {
 				t.Errorf("client sent unexpected message % x", m.Payload)
 			}
 			if i < len(frames) && m.Frame != frames[i] {
@@ -174,13 +174,24 @@ func fakeCodec(t *testing.T, ackKeys bool) (addr string, keys chan []byte) {
 					if err != nil {
 						return
 					}
-					if isKey(append(slices.Clone(m.Payload), 0)) {
+					if isCommand(m.Payload) {
 						keys <- m.Payload
 						if !ackKeys {
 							continue
 						}
 					}
-					rptp.Write(conn, rptp.Message{Type: rptp.Ack, Frame: m.Frame, Channel: 1})
+					r := rptp.Message{Type: rptp.Ack, Frame: m.Frame, Channel: 1}
+					switch {
+					case bytes.Equal(m.Payload, reqLineTypes): // as captured from a TLR300B
+						r.Type, r.Payload = rptp.AckD, []byte{2, 1, 0, 0, 0, 2, 0x39}
+					case bytes.Equal(m.Payload, []byte{0x4F, typeIP, 0}):
+						r.Type, r.Payload = rptp.AckD, []byte("\x01\x02\x00\x00\x01192.0.2.12\x00\x00\x1c")
+					case bytes.Equal(m.Payload, []byte{0x4F, typeIP, 1}):
+						r.Type, r.Payload = rptp.AckD, []byte{5, 2, 0, 0, 0, 0}
+					case m.Payload[0] == 0x4F:
+						r.Type, r.Payload = rptp.Nack, []byte{8}
+					}
+					rptp.Write(conn, r)
 				}
 			}()
 		}
@@ -242,5 +253,77 @@ func TestUnacknowledgedKeyIsNotResent(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if n := len(keys); n != 1 {
 		t.Errorf("codec received %d key messages, want 1", n)
+	}
+}
+
+func TestCalls(t *testing.T) {
+	addr, sent := fakeCodec(t, true)
+	c := New(addr)
+	go c.Run(t.Context())
+	waitFor(t, c, "line status", func(s Snapshot) bool {
+		return s.Status == Connected && len(s.Lines) == 3 && s.Lines[0].Name == "POTS 1" && s.Lines[0].State == "Unknown" &&
+			s.Lines[1].CanDial && s.Lines[1].Number == "192.0.2.12" && s.Lines[2].State == "Connected"
+	})
+	if c.Dial("IP 1", "10.0.0.1") == nil || c.HangUp("IP 2") == nil {
+		t.Error("call accepted without control")
+	}
+	c.SetControl(true)
+	for what, err := range map[string]error{
+		"dial busy line":     c.Dial("IP 2", "10.0.0.1"),
+		"dial unknown state": c.Dial("POTS 1", "5551234"),
+		"dial bad address":   c.Dial("IP 1", "192..168.111"),
+		"dial no line":       c.Dial("IP 9", "10.0.0.1"),
+		"hang up idle line":  c.HangUp("IP 1"),
+	} {
+		if err == nil {
+			t.Errorf("%s: accepted", what)
+		}
+	}
+	if err := c.Dial("IP 1", " 10.0.0.1 "); err != nil {
+		t.Fatal(err)
+	}
+	if c.Dial("IP 1", "10.0.0.1") == nil {
+		t.Error("second dial accepted")
+	}
+	if err := c.HangUp("IP 2"); err != nil {
+		t.Fatal(err)
+	}
+	for _, start := range []string{"\xCF\x00\x05\x0010.0.0.1", "\xCF\x02\x05\x01"} {
+		want := make([]byte, 32)
+		copy(want, start)
+		select {
+		case got := <-sent:
+			if !bytes.Equal(got, want) {
+				t.Errorf("got % x, want % x", got, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("% x never sent", want)
+		}
+	}
+}
+
+func TestUnacknowledgedDialIsNotResent(t *testing.T) {
+	addr, sent := fakeCodec(t, false)
+	c := New(addr)
+	c.retryDelay = 200 * time.Millisecond
+	go c.Run(t.Context())
+	idle := func(s Snapshot) bool { return connected(s) && len(s.Lines) == 3 && s.Lines[1].CanDial }
+	waitFor(t, c, "idle line", idle)
+	c.SetControl(true)
+	if err := c.Dial("IP 1", "10.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, c, "link drop", func(s Snapshot) bool { return s.Status == Retrying })
+	waitFor(t, c, "reconnection", idle)
+	if n := len(sent); n != 1 {
+		t.Errorf("codec received %d dial messages, want 1", n)
+	}
+}
+
+func TestValidNumber(t *testing.T) {
+	for n, ok := range map[string]bool{"5551234": true, "*70#5551234": true, "": false, "12a": false, strings.Repeat("1", 28): false, strings.Repeat("1", 27): true} {
+		if (validNumber(1, n) == nil) != ok {
+			t.Errorf("%q: valid = %v", n, !ok)
+		}
 	}
 }

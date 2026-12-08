@@ -3,10 +3,12 @@
 package main
 
 import (
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"log"
 	"net"
+	"strings"
 	"time"
 
 	"tieline-commander/rptp"
@@ -22,17 +24,41 @@ func main() {
 	addr := flag.String("addr", "", "codec IP address")
 	dur := flag.Duration("for", 8*time.Second, "how long to listen")
 	hello := flag.Bool("hello", false, "send the front-panel keep-alive every 2s")
+	get := flag.String("get", "", "comma-separated hex queries to send, such as 64,4f0100")
 	flag.Parse()
 	log.SetFlags(log.Ltime | log.Lmicroseconds)
 	if *addr == "" {
 		log.Fatal("-addr is required")
 	}
-	if err := run(*addr, *dur, *hello); err != nil {
+	queries, err := parseQueries(*get)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := run(*addr, *dur, *hello, queries); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(addr string, dur time.Duration, hello bool) error {
+// parseQueries decodes hex payloads, refusing any that aren't GET operations.
+func parseQueries(list string) ([][]byte, error) {
+	var out [][]byte
+	if list == "" {
+		return nil, nil
+	}
+	for q := range strings.SplitSeq(list, ",") {
+		b, err := hex.DecodeString(q)
+		if err != nil {
+			return nil, err
+		}
+		if len(b) == 0 || b[0]&0xC0 != rptp.OpGet {
+			return nil, fmt.Errorf("%q is not a query", q)
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+func run(addr string, dur time.Duration, hello bool, queries [][]byte) error {
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(addr, rptp.DefaultPort), 5*time.Second)
 	if err != nil {
 		return err
@@ -62,6 +88,7 @@ func run(addr string, dur time.Duration, hello bool) error {
 
 	// Only one reliable message may be outstanding, so requests are queued.
 	queue := [][]byte{{rptp.OpGet | rptp.CmdDeviceID}, {rptp.OpGet | rptp.CmdProtocolVersion}}
+	queue = append(queue, queries...)
 	frame, next := rptp.SyncFrame, byte(0)
 	tries := 0
 	var sentAt time.Time
