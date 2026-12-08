@@ -1,5 +1,8 @@
 build/*
 !build/appicon.png
+!build/windows/
+build/windows/*
+!build/windows/info.json
 frontend/wailsjs/
 *.exe
 *.log
