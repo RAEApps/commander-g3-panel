@@ -332,11 +332,11 @@ function codecPanel(address) {
     knobControl(key, dials[key]);
   }
 
-  // The menu selector: click its arrows or roll the mouse wheel over it.
+  // The menu selector: click its arrows, or roll the mouse wheel over it or the screen.
   const dial = put(el('div'), 65.28, 30.07, 7.65, 38.25);
   dial.className = 'dial';
   const dot = dial.appendChild(el('div', 'dot'));
-  let turned = 0, lastTurn = 0;
+  let turned = 0;
   function turn(by) {
     turned += by;
     dot.style.transform = `rotate(${turned * 18}deg)`;
@@ -350,17 +350,41 @@ function codecPanel(address) {
     dial.append(b);
   }
   dial.append(keyButton('wheel', 'select', 'Select'));
-  dial.addEventListener('wheel', e => {
-    // Scrolling the stack past a selector mustn't turn it.
-    if (!control || !e.deltaY || Date.now() - lastScroll < 500) return;
-    e.preventDefault();
-    // The codec takes one command at a time, so ignore notches that come too fast.
-    if (Date.now() - lastTurn < 250) return;
-    lastTurn = Date.now();
-    const up = e.deltaY > 0;
-    turn(up ? 1 : -1);
-    press(up ? 'wheel+' : 'wheel-');
-  }, { passive: false });
+  // Notches go to the codec one at a time, as fast as it takes them. Those left over
+  // are dropped if the mouse moves away, so the selector can't run on by itself.
+  let scrolled = 0, notches = 0, stepper = null;
+  function step() {
+    if (!control) notches = 0;
+    if (!notches) {
+      clearInterval(stepper);
+      stepper = null;
+      return;
+    }
+    const by = Math.sign(notches);
+    notches -= by;
+    turn(by);
+    press(by > 0 ? 'wheel+' : 'wheel-');
+  }
+  for (const target of [dial, lcd]) {
+    target.addEventListener('wheel', e => {
+      // Scrolling the stack past a codec mustn't turn its selector.
+      if (!control || !e.deltaY || e.ctrlKey || Date.now() - lastScroll < 500) return;
+      e.preventDefault();
+      // A mouse sends a whole notch at once; a touchpad, many small parts of one.
+      if (Math.sign(e.deltaY) !== Math.sign(scrolled)) scrolled = 0;
+      const size = Math.abs(e.deltaY);
+      scrolled += Math.sign(e.deltaY) * (e.deltaMode !== 0 || size >= 40 ? Math.max(1, Math.round(size / 100)) : size / 100);
+      const whole = Math.trunc(scrolled);
+      if (!whole) return;
+      scrolled -= whole;
+      if (Math.sign(whole) !== Math.sign(notches)) notches = 0;
+      notches = Math.max(-5, Math.min(5, notches + whole));
+      if (stepper) return;
+      stepper = setInterval(step, 110);
+      step();
+    }, { passive: false });
+    target.addEventListener('pointerleave', () => { scrolled = notches = 0; });
+  }
 
   [
     ['enter', 'ENTER DIAL', 'clear', 'CLEAR', '1', '2', '3'],
