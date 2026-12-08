@@ -60,7 +60,10 @@ type Snapshot struct {
 	Lines    []Line  `json:"lines"`
 	Events   []Event `json:"events"`
 
+	Drops   []Drop `json:"drops"`
 	onEvent func(text string)
+	up      map[[2]byte]bool // lines last seen connected, by type and instance
+	hungUp  time.Time        // when Hang Up was last pressed here
 }
 
 // Client monitors one codec.
@@ -102,6 +105,7 @@ func (c *Client) Changed() (Snapshot, bool) {
 	s := c.snap
 	s.Events = slices.Clone(s.Events)
 	s.Lines = slices.Clone(s.Lines)
+	s.Drops = slices.Clone(s.Drops)
 	return s, d
 }
 
@@ -136,6 +140,9 @@ func (c *Client) Press(key string) error {
 	defer c.mu.Unlock()
 	if err := c.enqueue(msgs); err != nil {
 		return err
+	}
+	if key == "hangup" {
+		c.snap.hungUp = time.Now()
 	}
 	c.snap.addEvent("pressed " + key)
 	c.dirty = true
@@ -448,7 +455,7 @@ func (c *Client) handleReply(req []byte, m rptp.Message) error {
 }
 
 func (c *Client) handle(m rptp.Message) {
-	if len(m.Payload) == 0 || m.Payload[0]&0x3F == rptp.CmdHeartbeat {
+	if len(m.Payload) == 0 || m.Payload[0]&0x3F == rptp.CmdHeartbeat || m.Payload[0]&0x3F == cmdVolume {
 		return
 	}
 	c.update(func(s *Snapshot) {

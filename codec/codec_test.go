@@ -464,3 +464,51 @@ func TestUDPWithNoCodec(t *testing.T) {
 	go c.Run(t.Context())
 	waitFor(t, c, "giving up", func(s Snapshot) bool { return s.Status == Retrying })
 }
+
+func TestDrops(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		states []byte
+		hungUp time.Duration // ago
+		want   int
+	}{
+		{"dropped", []byte{5, 1}, time.Hour, 1},
+		{"dropped via disconnecting", []byte{5, 6, 1}, time.Hour, 1},
+		{"hung up", []byte{5, 6, 1}, time.Second, 0},
+		{"never answered", []byte{1, 3, 1, 2, 4, 1}, time.Hour, 0},
+		{"still up", []byte{5, 7, 8, 99, 5}, time.Hour, 0},
+		{"twice", []byte{5, 1, 5, 1}, time.Hour, 1},
+	} {
+		c := New("tcp", "")
+		c.snap.hungUp = time.Now().Add(-test.hungUp)
+		c.snap.Lines = newLines([]byte{2, 1, 0, 0, 0, 2})
+		for _, state := range test.states {
+			c.handle(rptp.Message{Payload: []byte{0x8F, 5, 1, state}})
+		}
+		if len(c.snap.Drops) != test.want {
+			t.Errorf("%s: %+v", test.name, c.snap.Drops)
+		}
+	}
+
+	// A call lost while the codec can't be reached.
+	c := New("tcp", "")
+	for _, state := range []byte{5, 1} {
+		c.snap.Lines = newLines([]byte{2, 1, 0, 0, 0, 2}) // as on reconnecting
+		c.handle(rptp.Message{Payload: []byte{0x8F, 5, 1, state}})
+	}
+	if len(c.snap.Drops) != 1 || c.snap.Drops[0].Name != "IP 2" {
+		t.Errorf("after reconnecting: %+v", c.snap.Drops)
+	}
+	c.DismissDrops()
+	if len(c.snap.Drops) != 0 {
+		t.Error("not dismissed")
+	}
+}
+
+func TestVolumeReportsNotLogged(t *testing.T) {
+	c := New("tcp", "")
+	c.handle(rptp.Message{Payload: []byte{0x8B, 8, 0xE1}})
+	if len(c.snap.Events) != 0 {
+		t.Errorf("logged %+v", c.snap.Events)
+	}
+}

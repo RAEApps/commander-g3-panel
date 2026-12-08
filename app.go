@@ -162,6 +162,7 @@ func (a *App) Connect(address string) error {
 	if a.sessions[address] != nil {
 		return nil
 	}
+	a.remember(address, true)
 	ctx, cancel := context.WithCancel(a.ctx)
 	client := codec.New(a.book.network(address), net.JoinHostPort(address, rptp.DefaultPort))
 	name := fmt.Sprintf("%s (%s)", a.book.Entries[i].Name, address)
@@ -200,7 +201,24 @@ func (a *App) publish(ctx context.Context, address string, client *codec.Client)
 func (a *App) Disconnect(address string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.remember(address, false)
 	a.disconnect(address)
+}
+
+// remember saves whether to connect to a codec on starting. If that can't be saved
+// it doesn't matter enough to stop the user. a.mu must be held.
+func (a *App) remember(address string, on bool) {
+	a.edit(func(b *Phonebook) error { b.setConnected(address, on); return nil })
+}
+
+// DismissDrops clears a codec's dropped call alert.
+func (a *App) DismissDrops(address string) error {
+	c, err := a.client(address)
+	if err != nil {
+		return err
+	}
+	c.DismissDrops()
+	return nil
 }
 
 func (a *App) disconnect(address string) {
@@ -326,7 +344,7 @@ func (a *App) Export() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	book.Stack = nil // which codecs are on screen is this PC's business
+	book.Stack, book.Connected = nil, nil // which codecs are in use is this PC's business
 	b, err := json.MarshalIndent(book, "", "  ")
 	if err != nil {
 		return "", err

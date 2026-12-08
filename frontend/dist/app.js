@@ -96,12 +96,27 @@ function codecPanel(address) {
     calls.replaceChildren(...lines.map(l => el('span', `call ${l.ringing ? 'ringing' : l.state === 'Connected' ? 'up' : ''}`, `${l.name}: ${l.state}`)));
     updateRing();
   }
+  // Dropped calls stay in the banner until it's clicked.
+  let drops = [];
+  function setDrops(all) {
+    const key = JSON.stringify(all);
+    if (key === JSON.stringify(drops)) return;
+    const more = all.some(d => !drops.some(x => x.name === d.name && x.time === d.time));
+    drops = all;
+    updateRing();
+    if (more && $('ringSound').checked) tones([[0, 440], [.3, 330], [.6, 440], [.9, 330]]);
+  }
+  const dropped = () => drops.map(d => `${d.name} at ${d.time}`);
+
   const inCall = () => lines.map(l => `${l.name}: ${l.state}`);
   const ringing = () => lines.filter(l => l.ringing).map(l => l.name);
 
   function setActive(on) {
     active = on;
-    if (!on) setLines([]);
+    if (!on) {
+      setLines([]);
+      setDrops([]);
+    }
     go.textContent = on ? 'Disconnect' : 'Connect';
     setStatus(on ? 'connecting' : 'disconnected');
   }
@@ -372,6 +387,7 @@ function codecPanel(address) {
     setStatus(s.status, s.error);
     if (s.control !== control) setControl(s.control);
     setLines(s.status === 'connected' ? s.lines || [] : []);
+    setDrops(s.drops || []);
     device.textContent = s.deviceId;
     device.title = `Protocol ${s.version}`;
     const p = s.panel;
@@ -403,19 +419,20 @@ function codecPanel(address) {
     setActive(false);
     root.remove();
   };
-  return { root, render, connect, disconnect, remove, setEntry, inCall, ringing, name: () => name.textContent };
+  return { root, render, connect, disconnect, remove, setEntry, inCall, dropped, ringing, name: () => name.textContent };
 }
 
 // The stack of codecs, and the phonebook they're chosen from.
 const panels = new Map();
 let book = { entries: [], stack: [] };
 
-// Incoming calls show in a banner, and ring unless that's turned off.
+// Incoming and dropped calls show in a banner, and sound unless that's turned off.
 let audio, ringTimer;
-function beep() {
+const beep = () => tones([[0, 880], [.25, 660]]);
+function tones(list) {
   audio ||= new AudioContext();
   audio.resume();
-  [[0, 880], [.25, 660]].forEach(([at, hz]) => {
+  list.forEach(([at, hz]) => {
     const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
     o.frequency.value = hz;
     g.gain.setValueAtTime(.0001, t);
@@ -428,9 +445,17 @@ function beep() {
 }
 function updateRing() {
   const who = [...panels.values()].filter(p => p.ringing().length);
-  $('incoming').hidden = who.length === 0;
+  const lost = [...panels].filter(([, p]) => p.dropped().length);
+  $('incoming').hidden = who.length + lost.length === 0;
   $('incoming').replaceChildren(...who.map(p => action(`Incoming call: ${p.name()} (${p.ringing().join(', ')})`,
-    () => p.root.scrollIntoView({ block: 'center' }))));
+    () => p.root.scrollIntoView({ block: 'center' }))), ...lost.map(([address, p]) => {
+    const b = action(`Call dropped: ${p.name()} (${p.dropped().join(', ')}) ✕`, () => {
+      p.root.scrollIntoView({ block: 'center' });
+      App.DismissDrops(address);
+    }, 'dropped');
+    b.title = 'Dismiss';
+    return b;
+  }));
   const on = who.length > 0 && $('ringSound').checked;
   if (on && !ringTimer) {
     beep();
@@ -578,4 +603,5 @@ $('closeAbout').addEventListener('click', () => $('about').close());
 $('closeBook').addEventListener('click', () => $('phonebook').close());
 
 window.runtime.EventsOn('state', (address, s) => panels.get(address)?.render(s));
-refresh();
+// Carry on with the codecs that were connected when the app last closed.
+refresh().then(() => (book.connected || []).forEach(a => panels.get(a)?.connect()));

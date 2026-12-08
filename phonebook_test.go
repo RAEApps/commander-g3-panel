@@ -102,3 +102,23 @@ func TestLog(t *testing.T) {
 		t.Errorf("logged %q", b)
 	}
 }
+
+func TestRememberConnected(t *testing.T) {
+	dir := t.TempDir()
+	a := &App{dir: dir}
+	a.SaveEntry("", Entry{Name: "a", Address: "10.0.0.1"})
+	a.SaveEntry("", Entry{Name: "b", Address: "10.0.0.2"})
+	for _, address := range []string{"10.0.0.1", "10.0.0.2", "10.0.0.1"} {
+		a.SetStacked(address, true)
+		a.remember(address, true)
+	}
+	a.shutdown(t.Context()) // closing the app isn't disconnecting
+	if p, _ := loadPhonebook(dir); len(p.Connected) != 2 {
+		t.Errorf("got %q", p.Connected)
+	}
+	a.Disconnect("10.0.0.1")
+	a.SetStacked("10.0.0.2", false)
+	if p, _ := loadPhonebook(dir); len(p.Connected) != 0 {
+		t.Errorf("after disconnecting: %q", p.Connected)
+	}
+}

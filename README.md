@@ -20,8 +20,9 @@ Needs Go 1.26 and [Wails](https://wails.io) 2.11.
 
 The app is written to `build/bin/tieline-commander.exe`. Add codecs from **Codecs**; each gets
 its own panel in the window. They connect in monitor mode; tick **Enable control** to operate one.
-Incoming calls show in a banner, and ring through this PC's speakers unless **Ring sound** is off.
-Codecs connect over TCP; UDP is available per codec but has not been tried on real hardware.
+Codecs left connected when the app closes reconnect, in monitor mode, when it next starts.
+Incoming and dropped calls show in a banner, and sound through this PC's speakers unless **Alert sounds** is off.
+Codecs connect over TCP; UDP is available per codec but has only been tested in monitor mode.
 
 The codec list is saved in `%AppData%\TielineCommander\phonebook.json`.
 Daily logs, including the keys pressed, are kept in `logs` beside it for 90 days.

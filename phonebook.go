@@ -28,6 +28,8 @@ type Entry struct {
 type Phonebook struct {
 	Entries []Entry  `json:"entries"`
 	Stack   []string `json:"stack"`
+
+	Connected []string `json:"connected"` // addresses to connect to on starting
 }
 
 // loadPhonebook reads the phonebook in dir. If there isn't one, it starts with
@@ -71,7 +73,7 @@ func (p Phonebook) save(dir string) error {
 }
 
 func (p Phonebook) clone() Phonebook {
-	return Phonebook{slices.Clone(p.Entries), slices.Clone(p.Stack)}
+	return Phonebook{slices.Clone(p.Entries), slices.Clone(p.Stack), slices.Clone(p.Connected)}
 }
 
 // network returns the network to reach a codec over.
@@ -133,6 +135,17 @@ func (p *Phonebook) setStacked(address string, on bool) {
 		p.Stack = append(p.Stack, address)
 	case !on && i >= 0:
 		p.Stack = slices.Delete(p.Stack, i, i+1)
+	}
+	if !on {
+		p.setConnected(address, false)
+	}
+}
+
+// setConnected records whether to connect to a codec on starting.
+func (p *Phonebook) setConnected(address string, on bool) {
+	p.Connected = slices.DeleteFunc(p.Connected, func(a string) bool { return a == address })
+	if on {
+		p.Connected = append(p.Connected, address)
 	}
 }
 

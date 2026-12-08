@@ -3,11 +3,13 @@ package codec
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"tieline-commander/rptp"
 )
 
 const (
+	cmdVolume    byte = 11 // not decoded; the codec can send bursts of these
 	cmdConnect   byte = 15
 	cmdLineTypes byte = 36
 )
@@ -22,9 +24,22 @@ var stateNames = []string{"Unavailable", "Idle", "Dialing", "Ringing", "Connecti
 	"Session", "Session", "Dialing", "Answering", "Answering", "Hanging up", "Resetting"}
 
 const (
-	stateIdle    byte = 1
-	stateRinging byte = 3
+	stateIdle      byte = 1
+	stateRinging   byte = 3
+	stateConnected byte = 5
+	stateSession1  byte = 7
+	stateSession2  byte = 8
 )
+
+// hangUpTime is how long after Hang Up is pressed a call may end without it
+// counting as dropped. The codec may ask which call to end first.
+const hangUpTime = 30 * time.Second
+
+// Drop is a call that ended without Hang Up being pressed here.
+type Drop struct {
+	Name string `json:"name"`
+	Time string `json:"time"`
+}
 
 // Line is one of the codec's connections.
 type Line struct {
@@ -67,10 +82,36 @@ func (s *Snapshot) setLine(kind, instance, state byte) bool {
 		if name != old && (old != "" || l.Active) {
 			s.addEvent(l.Name + ": " + name)
 		}
+		s.checkDrop(l.Name, [2]byte{kind, instance}, state)
 		return true
 	}
 	return false
 }
+
+// checkDrop records a call dropping. Calls are remembered while the codec can't be
+// reached, so one lost along with the network is noticed on reconnecting.
+func (s *Snapshot) checkDrop(name string, line [2]byte, state byte) {
+	if state == stateConnected {
+		if s.up == nil {
+			s.up = map[[2]byte]bool{}
+		}
+		s.up[line] = true
+		return
+	}
+	if !s.up[line] || state == stateSession1 || state == stateSession2 || int(state) >= len(stateNames) {
+		return
+	}
+	delete(s.up, line)
+	if time.Since(s.hungUp) < hangUpTime {
+		return
+	}
+	s.addEvent(name + ": call dropped")
+	s.Drops = slices.DeleteFunc(s.Drops, func(d Drop) bool { return d.Name == name })
+	s.Drops = append(s.Drops, Drop{name, time.Now().Format("15:04:05")})
+}
+
+// DismissDrops clears the dropped calls.
+func (c *Client) DismissDrops() { c.update(func(s *Snapshot) { s.Drops = nil }) }
 
 // forgetLine marks a line's state unknown, so that it can't seem to ring forever.
 func (s *Snapshot) forgetLine(kind, instance byte) {
