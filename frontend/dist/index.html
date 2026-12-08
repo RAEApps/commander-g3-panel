@@ -33,6 +33,7 @@
   table { width:100%; border-collapse:collapse; background:#fff; } th, td { text-align:left; padding:6px 8px; border:1px solid #d2d4d6; overflow-wrap:anywhere; }
   .buttons { white-space:nowrap; width:1%; } .buttons button { padding:2px 9px; margin-right:5px; }
   #entry { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px 12px; } #entry label { display:flex; flex-direction:column; gap:3px; } #entry input { width:100%; }
+  #entry .hints { grid-column:1/-1; } .hints p { margin:6px 0; } #hints { display:grid; grid-template-columns:auto 1fr 1fr; gap:6px 10px; align-items:center; max-width:560px; } #hints input { width:auto; min-width:0; }
   #entry .wide { grid-column:span 2; } #entry .row { display:flex; gap:8px; grid-column:1/-1; align-items:center; }
   [hidden] { display:none !important; }
 
@@ -93,6 +94,7 @@
     <label>Location<input name="f_location"></label>
     <label>Contact<input name="f_contact"></label>
     <label>Notes<input name="f_notes"></label>
+    <details class="hints"><summary>Hotkey hints</summary><p class="dim">What to show when the mouse is over a hotkey. Leave blank for none.</p><div id="hints"><span></span><span>When lit</span><span>When not lit</span></div></details>
     <div class="row"><button id="save">Save and add</button><button type="button" id="test">Test connection</button><button type="button" id="cancel" hidden>Cancel</button><span id="bookError" class="error" role="alert"></span></div>
   </form>
 </dialog>

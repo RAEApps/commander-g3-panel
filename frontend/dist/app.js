@@ -82,7 +82,10 @@ function codecPanel(address) {
     statusText.textContent = LABELS[s];
     error.textContent = err || notice;
     wrap.classList.toggle('stale', s !== 'connected');
-    if (s !== 'connected') setControl(false);
+    if (s !== 'connected') {
+      setControl(false);
+      showHints();
+    }
     controlBox.disabled = s !== 'connected';
   }
 
@@ -380,11 +383,24 @@ function codecPanel(address) {
     });
   }
 
+  // Hotkeys' mouse hints can be customized. Their lights mean nothing unless connected.
+  let hints = [];
+  function showHints(lit) {
+    lights.hotkeys.forEach((b, i) => {
+      const hint = lit && hints[i]?.[lit[i] ? 'lit' : 'unlit'];
+      const title = `Hotkey ${i + 1}${hint ? `: ${hint}` : ''}`;
+      if (b.title === title) return;
+      b.title = title;
+      b.setAttribute('aria-label', title);
+    });
+  }
+
   let last;
   function render(s) {
     if (!active) return; // late event after Disconnect
     last = s;
     setStatus(s.status, s.error);
+    if (s.status === 'connected') showHints(s.panel.hotkeys);
     if (s.control !== control) setControl(s.control);
     setLines(s.status === 'connected' ? s.lines || [] : []);
     setDrops(s.drops || []);
@@ -408,6 +424,8 @@ function codecPanel(address) {
   details.addEventListener('toggle', renderEvents);
 
   function setEntry(e) {
+    hints = e.hotkeys || [];
+    showHints(status.classList.contains('connected') ? last?.panel.hotkeys : null);
     name.textContent = e.name;
     place.textContent = [e.name === e.address ? '' : e.address, e.udp && 'UDP', e.location].filter(Boolean).join(' · ');
     place.title = [e.contact, e.notes].filter(Boolean).join('\n');
@@ -546,10 +564,18 @@ async function setStacked(address, on) {
 }
 
 const FIELDS = ['name', 'address', 'location', 'contact', 'notes'];
+const hintInputs = [1, 2, 3, 4].map(n => {
+  const lit = el('input'), unlit = el('input');
+  lit.setAttribute('aria-label', `Hotkey ${n} hint when lit`);
+  unlit.setAttribute('aria-label', `Hotkey ${n} hint when not lit`);
+  $('hints').append(el('span', '', `H${n}`), lit, unlit);
+  return { lit, unlit };
+});
 let editing = '';
 function editEntry(e) {
   editing = e ? e.address : '';
   for (const f of FIELDS) $('entry').elements[`f_${f}`].value = e ? e[f] : '';
+  hintInputs.forEach((h, i) => { for (const k in h) h[k].value = e?.hotkeys?.[i]?.[k] || ''; });
   $('entry').elements.f_udp.value = e?.udp ? 'udp' : 'tcp';
   $('entryTitle').textContent = e ? `Edit ${e.name}` : 'New codec';
   $('save').textContent = e ? 'Save' : 'Save and add';
@@ -562,6 +588,7 @@ $('entry').addEventListener('submit', async ev => {
   ev.preventDefault();
   const old = editing, e = {};
   for (const f of FIELDS) e[f] = $('entry').elements[`f_${f}`].value.trim();
+  e.hotkeys = hintInputs.map(h => ({ lit: h.lit.value.trim(), unlit: h.unlit.value.trim() }));
   e.udp = $('entry').elements.f_udp.value === 'udp';
   const had = new Set((book.entries || []).map(x => x.address));
   if (!await change(() => App.SaveEntry(old, e))) return;

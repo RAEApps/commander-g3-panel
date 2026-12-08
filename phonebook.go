@@ -22,6 +22,14 @@ type Entry struct {
 	Contact  string `json:"contact"`
 	Notes    string `json:"notes"`
 	UDP      bool   `json:"udp"` // connect over UDP instead of TCP
+
+	Hotkeys [4]Hint `json:"hotkeys"`
+}
+
+// Hint is what the user wants a hotkey's mouse hint to say, either way its light is.
+type Hint struct {
+	Lit   string `json:"lit"`
+	Unlit string `json:"unlit"`
 }
 
 // Phonebook is the saved codecs, by name, and the addresses of those stacked in the window.
@@ -92,6 +100,10 @@ func (p Phonebook) index(address string) int {
 func (p *Phonebook) put(old string, e Entry) error {
 	for _, s := range []*string{&e.Name, &e.Address, &e.Location, &e.Contact, &e.Notes} {
 		*s = strings.TrimSpace(*s)
+	}
+	for i := range e.Hotkeys {
+		h := &e.Hotkeys[i]
+		h.Lit, h.Unlit = strings.TrimSpace(h.Lit), strings.TrimSpace(h.Unlit)
 	}
 	ip, err := netip.ParseAddr(e.Address)
 	if err != nil {
