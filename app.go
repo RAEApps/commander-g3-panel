@@ -115,7 +115,7 @@ func (a *App) Connect(address string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.book.index(address) < 0 {
-		return errors.New("that codec is not in the phonebook")
+		return errors.New("that codec is not in the codec list")
 	}
 	if a.sessions[address] != nil {
 		return nil

@@ -46,7 +46,7 @@ func loadPhonebook(dir string) (Phonebook, error) {
 		return p, err
 	}
 	if err := json.Unmarshal(b, &p); err != nil {
-		return p, fmt.Errorf("could not read the phonebook, %s: %w", path, err)
+		return p, fmt.Errorf("could not read the codec list, %s: %w", path, err)
 	}
 	return p, nil
 }
@@ -89,14 +89,14 @@ func (p *Phonebook) put(old string, e Entry) error {
 		return errors.New("enter a name")
 	}
 	if i := p.index(e.Address); i >= 0 && e.Address != old {
-		return fmt.Errorf("%s is already in the phonebook as %s", e.Address, p.Entries[i].Name)
+		return fmt.Errorf("%s is already in the codec list as %s", e.Address, p.Entries[i].Name)
 	}
 	if old == "" {
 		p.Entries = append(p.Entries, e)
 	} else {
 		i := p.index(old)
 		if i < 0 {
-			return errors.New("that codec is no longer in the phonebook")
+			return errors.New("that codec is no longer in the codec list")
 		}
 		p.Entries[i] = e
 		if i := slices.Index(p.Stack, old); i >= 0 {
