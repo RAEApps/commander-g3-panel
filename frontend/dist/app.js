@@ -47,7 +47,8 @@ function codecPanel(address) {
   const hide = action('✕', () => setStacked(address, false));
   hide.title = 'Disconnect and take off the window';
   hide.setAttribute('aria-label', hide.title);
-  bar.append(name, place, status, go, controlLabel, error, hide);
+  const calls = el('span', 'calls');
+  bar.append(name, calls, place, status, go, controlLabel, error, hide);
   wrap.append(unit);
   detail.append(knobList, events);
   details.append(el('summary', '', 'Levels and codec messages'), detail);
@@ -81,8 +82,21 @@ function codecPanel(address) {
     controlBox.disabled = s !== 'connected';
   }
 
+  // Calls in progress show as badges by the name.
+  let lines = [], shown = '[]';
+  function setLines(all) {
+    lines = all.filter(l => l.active);
+    const key = JSON.stringify(lines);
+    if (key === shown) return;
+    shown = key;
+    calls.replaceChildren(...lines.map(l => el('span', `call ${l.ringing ? 'ringing' : l.state === 'Connected' ? 'up' : ''}`, `${l.name}: ${l.state}`)));
+    updateRing();
+  }
+  const ringing = () => lines.filter(l => l.ringing).map(l => l.name);
+
   function setActive(on) {
     active = on;
+    if (!on) setLines([]);
     go.textContent = on ? 'Disconnect' : 'Connect';
     setStatus(on ? 'connecting' : 'disconnected');
   }
@@ -352,6 +366,7 @@ function codecPanel(address) {
     last = s;
     setStatus(s.status, s.error);
     if (s.control !== control) setControl(s.control);
+    setLines(s.status === 'connected' ? s.lines || [] : []);
     device.textContent = s.deviceId;
     device.title = `Protocol ${s.version}`;
     const p = s.panel;
@@ -373,21 +388,58 @@ function codecPanel(address) {
 
   function setEntry(e) {
     name.textContent = e.name;
-    place.textContent = [e.name === e.address ? '' : e.address, e.location].filter(Boolean).join(' · ');
+    place.textContent = [e.name === e.address ? '' : e.address, e.udp && 'UDP', e.location].filter(Boolean).join(' · ');
     place.title = [e.contact, e.notes].filter(Boolean).join('\n');
   }
 
   setStatus('disconnected');
   const remove = () => {
     window.removeEventListener('blur', onBlur);
+    setActive(false);
     root.remove();
   };
-  return { root, render, connect, disconnect, remove, setEntry };
+  return { root, render, connect, disconnect, remove, setEntry, ringing, name: () => name.textContent };
 }
 
 // The stack of codecs, and the phonebook they're chosen from.
 const panels = new Map();
 let book = { entries: [], stack: [] };
+
+// Incoming calls show in a banner, and ring unless that's turned off.
+let audio, ringTimer;
+function beep() {
+  audio ||= new AudioContext();
+  audio.resume();
+  [[0, 880], [.25, 660]].forEach(([at, hz]) => {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
+    o.frequency.value = hz;
+    g.gain.setValueAtTime(.0001, t);
+    g.gain.exponentialRampToValueAtTime(.25, t + .02);
+    g.gain.exponentialRampToValueAtTime(.0001, t + .24);
+    o.connect(g).connect(audio.destination);
+    o.start(t);
+    o.stop(t + .25);
+  });
+}
+function updateRing() {
+  const who = [...panels.values()].filter(p => p.ringing().length);
+  $('incoming').hidden = who.length === 0;
+  $('incoming').replaceChildren(...who.map(p => action(`Incoming call: ${p.name()} (${p.ringing().join(', ')})`,
+    () => p.root.scrollIntoView({ block: 'center' }))));
+  const on = who.length > 0 && $('ringSound').checked;
+  if (on && !ringTimer) {
+    beep();
+    ringTimer = setInterval(beep, 2000);
+  } else if (!on) {
+    clearInterval(ringTimer);
+    ringTimer = null;
+  }
+}
+$('ringSound').checked = localStorage.getItem('ringSound') !== 'off';
+$('ringSound').addEventListener('change', () => {
+  localStorage.setItem('ringSound', $('ringSound').checked ? 'on' : 'off');
+  updateRing();
+});
 
 async function refresh() {
   try {
@@ -424,7 +476,7 @@ async function refresh() {
     buttons.append(open, action('Edit', () => editEntry(e)), action('Delete', async b => {
       if (confirmed(b) && await change(() => App.DeleteEntry(e.address)) && editing === e.address) editEntry();
     }));
-    row.append(...[e.name, e.address, e.location, e.contact, e.notes].map(t => el('td', '', t)), buttons);
+    row.append(...[e.name, e.address + (e.udp ? ' (UDP)' : ''), e.location, e.contact, e.notes].map(t => el('td', '', t)), buttons);
     return row;
   }));
 }
@@ -456,6 +508,7 @@ let editing = '';
 function editEntry(e) {
   editing = e ? e.address : '';
   for (const f of FIELDS) $('entry').elements[`f_${f}`].value = e ? e[f] : '';
+  $('entry').elements.f_udp.value = e?.udp ? 'udp' : 'tcp';
   $('entryTitle').textContent = e ? `Edit ${e.name}` : 'New codec';
   $('save').textContent = e ? 'Save' : 'Save and add';
   $('cancel').hidden = !e;
@@ -467,6 +520,7 @@ $('entry').addEventListener('submit', async ev => {
   ev.preventDefault();
   const old = editing, e = {};
   for (const f of FIELDS) e[f] = $('entry').elements[`f_${f}`].value.trim();
+  e.udp = $('entry').elements.f_udp.value === 'udp';
   const had = new Set((book.entries || []).map(x => x.address));
   if (!await change(() => App.SaveEntry(old, e))) return;
   editEntry();
@@ -480,13 +534,21 @@ $('test').addEventListener('click', async () => {
   $('test').disabled = true;
   $('bookError').textContent = 'Testing…';
   try {
-    $('bookError').textContent = `Found a ${await App.Test(address)}.`;
+    $('bookError').textContent = `Found a ${await App.Test(address, $('entry').elements.f_udp.value === 'udp')}.`;
   } catch (err) {
     $('bookError').textContent = String(err);
   } finally {
     $('test').disabled = false;
   }
 });
+for (const [id, call] of [['import', () => App.Import()], ['export', () => App.Export()]]) {
+  $(id).addEventListener('click', async () => {
+    let msg = '';
+    await change(async () => { msg = await call(); });
+    if (msg) $('bookError').textContent = msg;
+  });
+}
+$('openLogs').addEventListener('click', () => App.OpenLogs());
 $('connectAll').addEventListener('click', () => panels.forEach(p => p.connect()));
 $('disconnectAll').addEventListener('click', () => panels.forEach(p => p.disconnect()));
 $('openAbout').addEventListener('click', async () => {

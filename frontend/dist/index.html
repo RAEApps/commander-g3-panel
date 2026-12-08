@@ -7,11 +7,15 @@
   :root { --text:#1d1f21; --dim:#565b60; --line:#a3a7ab; --green:#17803a; --amber:#9a5b00; --red:#b3161b; }
   * { box-sizing:border-box; }
   body { margin:0; padding:12px; display:flex; flex-direction:column; gap:10px; background:#d4d6d8; color:var(--text); font:14px "Segoe UI",sans-serif; }
-  input, button { font:inherit; padding:5px 12px; border-radius:4px; border:1px solid var(--line); background:#fff; color:var(--text); }
+  input, button, select { font:inherit; padding:5px 12px; border-radius:4px; border:1px solid var(--line); background:#fff; color:var(--text); }
   input { width:160px; } input:disabled { color:var(--dim); background:#e6e7e8; }
   button { cursor:pointer; background:linear-gradient(#fff,#d9dbdd); } button:disabled { cursor:default; opacity:.55; }
   .dim { color:var(--dim); } .error { color:var(--red); margin-left:auto; }
-  #openAbout { margin-left:auto; } #about { width:min(440px,94vw); }
+  .ringLabel { display:flex; gap:6px; align-items:center; margin-left:auto; } .ringLabel input { width:auto; }
+  #incoming { position:sticky; top:6px; z-index:5; display:flex; flex-wrap:wrap; gap:8px; } #incoming button { background:#c8151b; color:#fff; border-color:#7a0d11; font-weight:600; animation:ring 1s infinite; }
+  .calls { display:flex; gap:6px; } .call { padding:1px 8px; border-radius:9px; background:#f6dca6; font-size:13px; white-space:nowrap; } .call.up { background:#bfe8cb; } .call.ringing { background:#c8151b; color:#fff; animation:ring 1s infinite; }
+  @keyframes ring { 50% { opacity:.55; } }
+  #about { width:min(440px,94vw); }
   header { display:flex; align-items:center; gap:12px; }
   #stack { display:flex; flex-direction:column; gap:12px; }
   .codec { background:#e3e4e5; border:2px solid var(--line); border-radius:6px; padding:6px; } .codec.control { border-color:var(--red); }
@@ -72,25 +76,28 @@
 </style>
 </head>
 <body>
-<header><button type="button" id="openBook">Codecs</button><button type="button" id="connectAll" hidden>Connect all</button><button type="button" id="disconnectAll" hidden>Disconnect all</button><button type="button" id="openAbout">About</button></header>
+<header><button type="button" id="openBook">Codecs</button><button type="button" id="connectAll" hidden>Connect all</button><button type="button" id="disconnectAll" hidden>Disconnect all</button><label class="ringLabel"><input type="checkbox" id="ringSound">Ring sound</label><button type="button" id="openAbout">About</button></header>
+<div id="incoming" role="alert" hidden></div>
 <div id="stack"></div>
 <p id="empty" class="dim" hidden>No codecs here yet. Click Codecs to add one.</p>
 <dialog id="phonebook" aria-labelledby="bookTitle">
-  <header><h2 id="bookTitle">Codecs</h2><button type="button" id="closeBook">Close</button></header>
+  <header><h2 id="bookTitle">Codecs</h2><span><button type="button" id="import">Import…</button> <button type="button" id="export">Export…</button> <button type="button" id="closeBook">Close</button></span></header>
   <table><thead><tr><th>Name</th><th>IP address</th><th>Location</th><th>Contact</th><th>Notes</th><th></th></tr></thead><tbody id="entries"></tbody></table>
   <h3 id="entryTitle">New codec</h3>
   <form id="entry" autocomplete="off">
     <label>Name<input name="f_name"></label>
     <label>IP address<input name="f_address" spellcheck="false" placeholder="192.168.0.51"></label>
+    <label>Connection<select name="f_udp"><option value="tcp">TCP (normal)</option><option value="udp">UDP</option></select></label>
     <label>Location<input name="f_location"></label>
     <label>Contact<input name="f_contact"></label>
-    <label class="wide">Notes<input name="f_notes"></label>
+    <label>Notes<input name="f_notes"></label>
     <div class="row"><button id="save">Save and add</button><button type="button" id="test">Test connection</button><button type="button" id="cancel" hidden>Cancel</button><span id="bookError" class="error" role="alert"></span></div>
   </form>
 </dialog>
 <dialog id="about" aria-labelledby="aboutTitle">
   <header><h2 id="aboutTitle">Tieline Commander</h2><button type="button" id="closeAbout">Close</button></header>
   <p>Version <span id="version"></span></p>
+  <p><button type="button" id="openLogs">Open log folder</button></p>
   <p>Controls Tieline Commander G3 TLR300B codecs. Unofficial: not made or endorsed by Tieline.</p>
 </dialog>
 <script src="app.js"></script>

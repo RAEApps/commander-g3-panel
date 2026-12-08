@@ -6,6 +6,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -108,7 +109,7 @@ func TestClientIsReadOnlyAndReconnects(t *testing.T) {
 		}
 	}()
 
-	c := New(ln.Addr().String())
+	c := New("tcp", ln.Addr().String())
 	c.retryDelay = 500 * time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -180,7 +181,7 @@ func fakeCodec(t *testing.T, ackKeys bool) (addr string, keys chan []byte) {
 							continue
 						}
 					}
-					rptp.Write(conn, rptp.Message{Type: rptp.Ack, Frame: m.Frame, Channel: 1})
+					rptp.Write(conn, fakeReply(m))
 				}
 			}()
 		}
@@ -192,7 +193,7 @@ func connected(s Snapshot) bool { return s.Status == Connected }
 
 func TestPressNeedsControl(t *testing.T) {
 	addr, keys := fakeCodec(t, true)
-	c := New(addr)
+	c := New("tcp", addr)
 	if c.SetControl(true) == nil {
 		t.Error("control enabled while disconnected")
 	}
@@ -227,7 +228,7 @@ func TestPressNeedsControl(t *testing.T) {
 
 func TestUnacknowledgedKeyIsNotResent(t *testing.T) {
 	addr, keys := fakeCodec(t, false)
-	c := New(addr)
+	c := New("tcp", addr)
 	c.retryDelay = 200 * time.Millisecond
 	go c.Run(t.Context())
 	waitFor(t, c, "connection", connected)
@@ -261,7 +262,7 @@ func expect(t *testing.T, sent chan []byte, want ...[]byte) {
 
 func TestHold(t *testing.T) {
 	addr, sent := fakeCodec(t, true)
-	c := New(addr)
+	c := New("tcp", addr)
 	go c.Run(t.Context())
 	waitFor(t, c, "connection", connected)
 	if c.Hold("talkback") == nil {
@@ -301,7 +302,7 @@ func TestHold(t *testing.T) {
 
 // Releases must get through even when presses are being turned away.
 func TestReleaseWhenBusy(t *testing.T) {
-	c := New("")
+	c := New("tcp", "")
 	c.snap.Status, c.snap.Control = Connected, true
 	if err := c.Hold("talkback"); err != nil {
 		t.Fatal(err)
@@ -316,7 +317,7 @@ func TestReleaseWhenBusy(t *testing.T) {
 }
 
 func TestSetKnob(t *testing.T) {
-	c := New("")
+	c := New("tcp", "")
 	c.snap.Status, c.snap.Control = Connected, true
 	if c.SetKnob("volume", 5) == nil {
 		t.Error("moved a knob whose position is unknown")
@@ -337,4 +338,123 @@ func TestSetKnob(t *testing.T) {
 	if c.SetKnob("volume", 5) == nil || c.snap.Panel.Volume[0] != 255 {
 		t.Error("knob moved without control")
 	}
+}
+
+// fakeReply answers as a TLR300B does, with IP 1 ringing and IP 2 connected.
+func fakeReply(m rptp.Message) rptp.Message {
+	r := rptp.Message{Type: rptp.Ack, Frame: m.Frame, Channel: 1}
+	switch {
+	case bytes.Equal(m.Payload, reqDeviceID):
+		r.Type, r.Payload = rptp.AckD, []byte("TLR350")
+	case bytes.Equal(m.Payload, reqLineTypes):
+		r.Type, r.Payload = rptp.AckD, []byte{2, 1, 0, 0, 0, 2, 0x39}
+	case bytes.Equal(m.Payload, []byte{0x4F, 5, 0}):
+		r.Type, r.Payload = rptp.AckD, []byte{3, 2, 0, 0}
+	case bytes.Equal(m.Payload, []byte{0x4F, 5, 1}):
+		r.Type, r.Payload = rptp.AckD, []byte{5, 2, 0, 0}
+	case m.Payload[0] == 0x4F:
+		r.Type, r.Payload = rptp.Nack, []byte{8}
+	}
+	return r
+}
+
+func ringing(s Snapshot) bool {
+	return connected(s) && len(s.Lines) == 3 && s.Lines[0].Name == "POTS 1" && s.Lines[0].State == "" &&
+		s.Lines[1].Ringing && s.Lines[2].State == "Connected" && !s.Lines[2].Ringing
+}
+
+func TestLines(t *testing.T) {
+	addr, _ := fakeCodec(t, true)
+	c := New("tcp", addr)
+	var mu sync.Mutex
+	var log []string
+	c.OnEvent(func(text string) {
+		mu.Lock()
+		defer mu.Unlock()
+		log = append(log, text)
+	})
+	go c.Run(t.Context())
+	waitFor(t, c, "line status", ringing)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, want := range []string{"connected to TLR350", "IP 1: Ringing", "IP 2: Connected"} {
+		if !slices.Contains(log, want) {
+			t.Errorf("%q not logged: %q", want, log)
+		}
+	}
+}
+
+func TestLineReports(t *testing.T) {
+	c := New("tcp", "")
+	c.snap.Lines = newLines([]byte{2, 1, 0, 0, 0, 2})
+	for _, state := range []byte{1, 3, 3, 5, 99} {
+		c.handle(rptp.Message{Payload: []byte{0x8F, 5, 1, state}})
+	}
+	var got []string
+	for _, e := range c.snap.Events {
+		got = append(got, e.Text)
+	}
+	if want := []string{"IP 2: Ringing", "IP 2: Connected", "IP 2: Unknown"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestUDP(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	sent := make(chan []byte, 20)
+	go func() {
+		b := make([]byte, 300)
+		var started bool
+		for {
+			n, from, err := pc.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			m, err := rptp.ReadDatagram(bytes.NewReader(b[:n]))
+			if err != nil || m.Type != rptp.DataR {
+				continue
+			}
+			if isCommand(m.Payload) {
+				sent <- m.Payload
+			}
+			reply := func(m rptp.Message) {
+				var w bytes.Buffer
+				rptp.WriteDatagram(&w, m)
+				pc.WriteTo(w.Bytes(), from)
+			}
+			reply(fakeReply(m))
+			if bytes.Equal(m.Payload, reqHello) && !started {
+				started = true
+				// The same message twice, as if the acknowledgement was lost.
+				for range 2 {
+					reply(rptp.Message{Type: rptp.DataR, Frame: 15, Channel: 1, Payload: append([]byte{0xA5, dmlWriteLCD}, "Hi"...)})
+				}
+			}
+		}
+	}()
+	c := New("udp", pc.LocalAddr().String())
+	go c.Run(t.Context())
+	waitFor(t, c, "line status", ringing)
+	waitFor(t, c, "screen", func(s Snapshot) bool { return s.Panel.LCD[0] == "Hi                  " })
+	c.SetControl(true)
+	c.Press("1")
+	expect(t, sent, []byte{0xE5, 5, 8}, []byte{0xE5, 6, 8})
+	if s, _ := c.Changed(); s.Panel.LCD[0] != "Hi                  " {
+		t.Errorf("repeated message shown twice: %q", s.Panel.LCD[0])
+	}
+}
+
+func TestUDPWithNoCodec(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close() // listens, but never answers
+	c := New("udp", pc.LocalAddr().String())
+	go c.Run(t.Context())
+	waitFor(t, c, "giving up", func(s Snapshot) bool { return s.Status == Retrying })
 }

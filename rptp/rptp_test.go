@@ -43,3 +43,18 @@ func TestWriteRejectsLongPayload(t *testing.T) {
 		t.Error("expected error")
 	}
 }
+
+func TestDatagram(t *testing.T) {
+	var buf bytes.Buffer
+	want := Message{Type: DataR, Frame: SyncFrame, Channel: LocalChannel, Payload: []byte{0x40}}
+	if err := WriteDatagram(&buf, want); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(buf.Bytes(), []byte{0x0F, 1, 0x40}) {
+		t.Errorf("wrote % x", buf.Bytes())
+	}
+	got, err := ReadDatagram(&buf)
+	if err != nil || got.Type != want.Type || got.Frame != want.Frame || got.Channel != 1 || !bytes.Equal(got.Payload, want.Payload) {
+		t.Errorf("read %+v, %v", got, err)
+	}
+}

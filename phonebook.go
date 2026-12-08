@@ -21,6 +21,7 @@ type Entry struct {
 	Location string `json:"location"`
 	Contact  string `json:"contact"`
 	Notes    string `json:"notes"`
+	UDP      bool   `json:"udp"` // connect over UDP instead of TCP
 }
 
 // Phonebook is the saved codecs, by name, and the addresses of those stacked in the window.
@@ -71,6 +72,14 @@ func (p Phonebook) save(dir string) error {
 
 func (p Phonebook) clone() Phonebook {
 	return Phonebook{slices.Clone(p.Entries), slices.Clone(p.Stack)}
+}
+
+// network returns the network to reach a codec over.
+func (p Phonebook) network(address string) string {
+	if i := p.index(address); i >= 0 && p.Entries[i].UDP {
+		return "udp"
+	}
+	return "tcp"
 }
 
 func (p Phonebook) index(address string) int {
@@ -125,4 +134,16 @@ func (p *Phonebook) setStacked(address string, on bool) {
 	case !on && i >= 0:
 		p.Stack = slices.Delete(p.Stack, i, i+1)
 	}
+}
+
+// merge adds those entries that are valid and not already listed, returning how
+// many it added.
+func (p *Phonebook) merge(entries []Entry) int {
+	n := 0
+	for _, e := range entries {
+		if p.put("", e) == nil {
+			n++
+		}
+	}
+	return n
 }

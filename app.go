@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -17,7 +21,8 @@ import (
 	"tieline-commander/rptp"
 )
 
-const version = "2026.12.0"
+//go:embed wails.json
+var wailsConfig []byte
 
 // App is the Wails backend. Codecs are identified by their IP address.
 type App struct {
@@ -28,6 +33,7 @@ type App struct {
 	book     Phonebook
 	bookErr  error // why the phonebook couldn't be loaded
 	sessions map[string]*session
+	log      eventLog
 }
 
 // session is a running connection to a codec.
@@ -45,6 +51,8 @@ func newApp() *App {
 	}
 	a.dir = filepath.Join(dir, "TielineCommander")
 	a.book, a.bookErr = loadPhonebook(a.dir)
+	a.log.dir = filepath.Join(a.dir, "logs")
+	a.log.open()
 	return a
 }
 
@@ -89,8 +97,8 @@ func (a *App) SaveEntry(old string, e Entry) error {
 		if err := b.put(old, e); err != nil {
 			return err
 		}
-		if a.sessions[old] != nil && b.index(old) < 0 {
-			return errors.New("disconnect from this codec before changing its IP address")
+		if a.sessions[old] != nil && (b.index(old) < 0 || b.network(old) != a.book.network(old)) {
+			return errors.New("disconnect from this codec before changing its IP address or connection type")
 		}
 		return nil
 	})
@@ -118,14 +126,17 @@ func (a *App) SetStacked(address string, on bool) error {
 func (a *App) Connect(address string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.book.index(address) < 0 {
+	i := a.book.index(address)
+	if i < 0 {
 		return errors.New("that codec is not in the codec list")
 	}
 	if a.sessions[address] != nil {
 		return nil
 	}
 	ctx, cancel := context.WithCancel(a.ctx)
-	client := codec.New(net.JoinHostPort(address, rptp.DefaultPort))
+	client := codec.New(a.book.network(address), net.JoinHostPort(address, rptp.DefaultPort))
+	name := fmt.Sprintf("%s (%s)", a.book.Entries[i].Name, address)
+	client.OnEvent(func(text string) { a.log.write(name, text) })
 	var wg sync.WaitGroup
 	wg.Go(func() { client.Run(ctx) })
 	wg.Go(func() { a.publish(ctx, address, client) })
@@ -226,7 +237,7 @@ func (a *App) SetKnob(address, knob string, value int) error {
 }
 
 // Test connects briefly to a codec and returns its model.
-func (a *App) Test(address string) (string, error) {
+func (a *App) Test(address string, udp bool) (string, error) {
 	ip, err := netip.ParseAddr(strings.TrimSpace(address))
 	if err != nil {
 		return "", errBadAddress
@@ -238,7 +249,11 @@ func (a *App) Test(address string) (string, error) {
 		return "", errors.New("that codec is already connected in this window")
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 7*time.Second)
-	client := codec.New(net.JoinHostPort(ip.String(), rptp.DefaultPort))
+	network := "tcp"
+	if udp {
+		network = "udp"
+	}
+	client := codec.New(network, net.JoinHostPort(ip.String(), rptp.DefaultPort))
 	var wg sync.WaitGroup
 	wg.Go(func() { client.Run(ctx) })
 	defer wg.Wait()
@@ -256,4 +271,66 @@ func (a *App) Test(address string) (string, error) {
 }
 
 // Version returns the app's version.
-func (a *App) Version() string { return version }
+func (a *App) Version() string {
+	var c struct {
+		Info struct{ ProductVersion string }
+	}
+	json.Unmarshal(wailsConfig, &c)
+	return c.Info.ProductVersion
+}
+
+// OpenLogs opens the log folder in Explorer.
+func (a *App) OpenLogs() error {
+	return exec.Command("explorer", a.log.dir).Start()
+}
+
+var jsonFiles = []runtime.FileFilter{{DisplayName: "Codec list (*.json)", Pattern: "*.json"}}
+
+// Export saves the codec list to a file the user picks, returning what it did.
+func (a *App) Export() (string, error) {
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title: "Export codecs", DefaultFilename: "tieline-codecs.json", Filters: jsonFiles})
+	if err != nil || path == "" {
+		return "", err
+	}
+	book, err := a.Phonebook()
+	if err != nil {
+		return "", err
+	}
+	book.Stack = nil // which codecs are on screen is this PC's business
+	b, err := json.MarshalIndent(book, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Exported %d.", len(book.Entries)), nil
+}
+
+// Import adds codecs from a file the user picks, returning what it did.
+func (a *App) Import() (string, error) {
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Import codecs", Filters: jsonFiles})
+	if err != nil || path == "" {
+		return "", err
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	var book Phonebook
+	if err := json.Unmarshal(b, &book); err != nil || len(book.Entries) == 0 {
+		return "", errors.New("that file isn't a codec list")
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var n int
+	if err := a.edit(func(b *Phonebook) error { n = b.merge(book.Entries); return nil }); err != nil {
+		return "", err
+	}
+	msg := fmt.Sprintf("Added %d.", n)
+	if skipped := len(book.Entries) - n; skipped > 0 {
+		msg += fmt.Sprintf(" Skipped %d already listed or invalid.", skipped)
+	}
+	return msg, nil
+}

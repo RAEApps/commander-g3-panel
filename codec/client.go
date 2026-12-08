@@ -26,6 +26,7 @@ const (
 	helloInterval = 2 * time.Second
 	ackTimeout    = 2 * time.Second
 	maxTries      = 3
+	pollInterval  = 400 * time.Millisecond // between line status queries
 	maxEvents     = 100
 	maxQueued     = 8 // commands waiting to be sent; releases may exceed it
 
@@ -56,11 +57,15 @@ type Snapshot struct {
 	DeviceID string  `json:"deviceId"`
 	Version  int     `json:"version"`
 	Panel    Panel   `json:"panel"`
+	Lines    []Line  `json:"lines"`
 	Events   []Event `json:"events"`
+
+	onEvent func(text string)
 }
 
 // Client monitors one codec.
 type Client struct {
+	network    string // "tcp" or "udp"
 	addr       string // host:port
 	retryDelay time.Duration
 	keys       chan [][]byte
@@ -71,11 +76,15 @@ type Client struct {
 	held  map[string]bool // keys held down
 }
 
-// New returns a client for the codec at addr (host:port).
-func New(addr string) *Client {
-	return &Client{addr: addr, retryDelay: 5 * time.Second, keys: make(chan [][]byte, maxQueued+32), held: map[string]bool{},
+// New returns a client for the codec at addr (host:port), over "tcp" or "udp".
+func New(network, addr string) *Client {
+	return &Client{network: network, addr: addr, retryDelay: 5 * time.Second, keys: make(chan [][]byte, maxQueued+32), held: map[string]bool{},
 		snap: Snapshot{Status: Disconnected, Panel: newPanel()}}
 }
+
+// OnEvent sets a function to call with each event. It must be called before Run,
+// and f must not call the client.
+func (c *Client) OnEvent(f func(text string)) { c.snap.onEvent = f }
 
 func (c *Client) update(f func(*Snapshot)) {
 	c.mu.Lock()
@@ -92,6 +101,7 @@ func (c *Client) Changed() (Snapshot, bool) {
 	c.dirty = false
 	s := c.snap
 	s.Events = slices.Clone(s.Events)
+	s.Lines = slices.Clone(s.Lines)
 	return s, d
 }
 
@@ -108,8 +118,11 @@ func (c *Client) SetControl(on bool) error {
 			c.release(key)
 		}
 	}
-	c.snap.Control = on
-	c.dirty = true
+	if on != c.snap.Control {
+		c.snap.Control = on
+		c.snap.addEvent(map[bool]string{true: "control on", false: "control off"}[on])
+		c.dirty = true
+	}
 	return nil
 }
 
@@ -121,7 +134,12 @@ func (c *Client) Press(key string) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.enqueue(msgs)
+	if err := c.enqueue(msgs); err != nil {
+		return err
+	}
+	c.snap.addEvent("pressed " + key)
+	c.dirty = true
+	return nil
 }
 
 // Hold presses a front-panel button until Release.
@@ -139,6 +157,8 @@ func (c *Client) Hold(key string) error {
 		return err
 	}
 	c.held[key] = true
+	c.snap.addEvent("holding " + key)
+	c.dirty = true
 	return nil
 }
 
@@ -154,6 +174,8 @@ func (c *Client) release(key string) {
 		return
 	}
 	delete(c.held, key)
+	c.snap.addEvent("released " + key)
+	c.dirty = true
 	b := buttons[key]
 	select {
 	case c.keys <- [][]byte{b.message(dmlRelease)}:
@@ -211,7 +233,10 @@ func (c *Client) enqueue(msgs [][]byte) error {
 
 // Run monitors the codec, reconnecting after failures, until ctx is cancelled.
 func (c *Client) Run(ctx context.Context) {
-	defer c.update(func(s *Snapshot) { s.Status, s.Control = Disconnected, false })
+	defer c.update(func(s *Snapshot) {
+		s.Status, s.Control, s.Lines = Disconnected, false, nil
+		s.addEvent("disconnected")
+	})
 	c.update(func(s *Snapshot) { s.Status = Connecting })
 	for {
 		err := c.session(ctx)
@@ -219,8 +244,11 @@ func (c *Client) Run(ctx context.Context) {
 			return
 		}
 		c.update(func(s *Snapshot) {
-			s.Status, s.Error, s.Control = Retrying, err.Error(), false
-			s.addEvent("connection: " + err.Error())
+			// Say so once, however many times it fails the same way.
+			if s.Status != Retrying || s.Error != err.Error() {
+				s.addEvent("connection: " + err.Error())
+			}
+			s.Status, s.Error, s.Control, s.Lines = Retrying, err.Error(), false, nil
 		})
 		select {
 		case <-ctx.Done():
@@ -232,7 +260,7 @@ func (c *Client) Run(ctx context.Context) {
 
 func (c *Client) session(parent context.Context) error {
 	d := net.Dialer{Timeout: 5 * time.Second}
-	conn, err := d.DialContext(parent, "tcp", c.addr)
+	conn, err := d.DialContext(parent, c.network, c.addr)
 	if errors.Is(err, wsaConnRefused) {
 		// The codec accepts one controller at a time.
 		return errors.New("codec refused the connection; another controller may be connected to it")
@@ -260,12 +288,20 @@ func (c *Client) session(parent context.Context) error {
 		s.DeviceID, s.Version = "", 0
 	})
 
+	read, write := rptp.Read, rptp.Write
+	if c.network == "udp" {
+		read, write = rptp.ReadDatagram, rptp.WriteDatagram
+	}
 	msgs := make(chan rptp.Message)
 	readErr := make(chan error, 1)
 	go func() {
 		for {
-			m, err := rptp.Read(conn)
+			m, err := read(conn)
 			if err != nil {
+				// Leave out the local port, so repeated errors read the same.
+				if op := (*net.OpError)(nil); errors.As(err, &op) {
+					err = op.Err
+				}
 				readErr <- err
 				return
 			}
@@ -279,14 +315,16 @@ func (c *Client) session(parent context.Context) error {
 
 	send := func(m rptp.Message) error {
 		conn.SetWriteDeadline(time.Now().Add(ackTimeout))
-		return rptp.Write(conn, m)
+		return write(conn, m)
 	}
 
 	// The protocol allows one unacknowledged message at a time.
-	queue := [][]byte{reqDeviceID, reqVersion, reqHello}
+	queue := [][]byte{reqDeviceID, reqVersion, reqLineTypes, reqHello}
 	frame, nextFrame := rptp.SyncFrame, byte(0)
 	var tries int
-	var sentAt, lastHello time.Time
+	var sentAt, lastHello, lastPoll time.Time
+	var poll int
+	lastFrame := -1 // of the last reliable message received
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -310,6 +348,11 @@ func (c *Client) session(parent context.Context) error {
 					if err := send(rptp.Message{Type: rptp.Ack, Frame: m.Frame, Channel: m.Channel}); err != nil {
 						return err
 					}
+					// Over UDP, the codec sends a message again if our acknowledgement was lost.
+					if c.network == "udp" && int(m.Frame) == lastFrame {
+						continue
+					}
+					lastFrame = int(m.Frame)
 				}
 				c.handle(m)
 			case rptp.Ack, rptp.AckD, rptp.Nack:
@@ -324,10 +367,18 @@ func (c *Client) session(parent context.Context) error {
 			}
 		case <-ticker.C:
 			if len(queue) == 0 {
-				if time.Since(lastHello) < helloInterval {
+				if time.Since(lastHello) >= helloInterval {
+					queue = append(queue, reqHello)
+				} else if time.Since(lastPoll) >= pollInterval {
+					lastPoll = time.Now()
+					if req := c.statusRequest(poll); req != nil {
+						queue = append(queue, req)
+					}
+					poll++
+				}
+				if len(queue) == 0 {
 					continue
 				}
-				queue = append(queue, reqHello)
 			}
 			if tries > 0 && time.Since(sentAt) < ackTimeout {
 				continue
@@ -354,7 +405,15 @@ func isCommand(req []byte) bool {
 }
 
 func (c *Client) handleReply(req []byte, m rptp.Message) error {
+	isStatus := req[0] == rptp.OpGet|cmdConnect
 	if m.Type == rptp.Nack {
+		if isStatus {
+			c.update(func(s *Snapshot) { s.forgetLine(req[1], req[2]) })
+			return nil
+		}
+		if bytes.Equal(req, reqLineTypes) {
+			return nil // calls just aren't shown
+		}
 		if !isCommand(req) {
 			return fmt.Errorf("codec rejected request % x", req)
 		}
@@ -366,6 +425,12 @@ func (c *Client) handleReply(req []byte, m rptp.Message) error {
 	}
 	c.update(func(s *Snapshot) {
 		switch {
+		case isStatus:
+			if len(m.Payload) > 0 {
+				s.setLine(req[1], req[2], m.Payload[0])
+			}
+		case bytes.Equal(req, reqLineTypes):
+			s.Lines = newLines(m.Payload[:min(len(m.Payload), 6)])
 		case bytes.Equal(req, reqDeviceID):
 			s.DeviceID = string(m.Payload)
 		case bytes.Equal(req, reqVersion):
@@ -373,6 +438,9 @@ func (c *Client) handleReply(req []byte, m rptp.Message) error {
 				s.Version = int(m.Payload[0])
 			}
 		case bytes.Equal(req, reqHello):
+			if s.Status != Connected {
+				s.addEvent("connected to " + s.DeviceID)
+			}
 			s.Status, s.Error = Connected, ""
 		}
 	})
@@ -389,11 +457,17 @@ func (c *Client) handle(m rptp.Message) {
 				return
 			}
 		}
+		if p := m.Payload; p[0]&0x3F == cmdConnect && len(p) >= 4 && s.setLine(p[1], p[2], p[3]) {
+			return
+		}
 		s.addEvent(fmt.Sprintf("command %d: % x", m.Payload[0]&0x3F, m.Payload[1:]))
 	})
 }
 
 func (s *Snapshot) addEvent(text string) {
+	if s.onEvent != nil {
+		s.onEvent(text)
+	}
 	s.Events = append(s.Events, Event{time.Now().Format("15:04:05.000"), text})
 	if n := len(s.Events) - maxEvents; n > 0 {
 		s.Events = slices.Delete(s.Events, 0, n)

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -29,6 +30,7 @@ func TestPhonebook(t *testing.T) {
 
 	a.sessions["10.0.0.7"] = &session{stop: func() {}}
 	check("move while connected", a.SaveEntry("10.0.0.7", Entry{Name: "Zoo", Address: "10.0.0.8"}), false)
+	check("switch to UDP while connected", a.SaveEntry("10.0.0.7", Entry{Name: "Zoo", Address: "10.0.0.7", UDP: true}), false)
 	check("rename while connected", a.SaveEntry("10.0.0.7", Entry{Name: "Zoo 2", Address: "10.0.0.7"}), true)
 
 	want := Phonebook{
@@ -64,5 +66,39 @@ func TestDamagedPhonebookIsKept(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); string(b) != "{oops" {
 		t.Errorf("file overwritten with %q", b)
+	}
+}
+
+func TestMerge(t *testing.T) {
+	var p Phonebook
+	p.put("", Entry{Name: "a", Address: "10.0.0.1"})
+	n := p.merge([]Entry{{Name: "other", Address: "10.0.0.1"}, {Name: "b", Address: "10.0.0.2", UDP: true}, {Name: "bad", Address: "x"}})
+	if n != 1 || len(p.Entries) != 2 || p.Entries[0].Name != "a" || p.network("10.0.0.2") != "udp" || p.network("10.0.0.1") != "tcp" {
+		t.Errorf("added %d: %+v", n, p)
+	}
+}
+
+func TestLog(t *testing.T) {
+	l := eventLog{dir: filepath.Join(t.TempDir(), "logs")}
+	os.MkdirAll(l.dir, 0o755)
+	old, other := filepath.Join(l.dir, "2020-01-01.log"), filepath.Join(l.dir, "notes.txt")
+	os.WriteFile(old, nil, 0o644)
+	os.WriteFile(other, nil, 0o644)
+	if err := l.open(); err != nil {
+		t.Fatal(err)
+	}
+	l.write("Arena (10.0.0.1)", "IP 1: Ringing")
+	if _, err := os.Stat(old); err == nil {
+		t.Error("old log kept")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Error("deleted something that isn't a log")
+	}
+	files, _ := filepath.Glob(filepath.Join(l.dir, "*.log"))
+	if len(files) != 1 {
+		t.Fatalf("logs: %v", files)
+	}
+	if b, _ := os.ReadFile(files[0]); !strings.HasSuffix(string(b), "  Arena (10.0.0.1)  IP 1: Ringing\r\n") {
+		t.Errorf("logged %q", b)
 	}
 }
