@@ -15,11 +15,11 @@ var assets embed.FS
 func main() {
 	app := &App{}
 	err := wails.Run(&options.App{
-		Title:            "Tieline Commander - Monitor",
+		Title:            "Tieline Commander",
 		Width:            900,
-		Height:           680,
+		Height:           820,
 		MinWidth:         720,
-		MinHeight:        520,
+		MinHeight:        620,
 		AssetServer:      &assetserver.Options{Assets: assets},
 		BackgroundColour: options.NewRGB(22, 25, 29),
 		OnStartup:        app.startup,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -132,5 +133,114 @@ func TestClientIsReadOnlyAndReconnects(t *testing.T) {
 	}
 	if s, _ := c.Changed(); s.Status != Disconnected {
 		t.Errorf("status %q after stop", s.Status)
+	}
+}
+
+func TestKeyMessages(t *testing.T) {
+	for key, want := range map[string][][]byte{
+		"soft4":  {{0xE5, 5, 0x1C}, {0xE5, 6, 0x1C}},
+		"hangup": {{0xE5, 5, 0x78}, {0xE5, 6, 0x78}},
+		"wheel":  {{0xE5, 5, 0xA0}, {0xE5, 6, 0xA0}},
+		"wheel-": {{0xE5, 4, 0xFF}},
+	} {
+		got, ok := keyMessages(key)
+		if !ok || !slices.EqualFunc(got, want, bytes.Equal) {
+			t.Errorf("%s: got % x, want % x", key, got, want)
+		}
+	}
+	if _, ok := keyMessages("on1"); ok {
+		t.Error("unknown key accepted")
+	}
+}
+
+// fakeCodec accepts connections, acknowledging everything except key presses when
+// ackKeys is false, and reports the key messages it receives.
+func fakeCodec(t *testing.T, ackKeys bool) (addr string, keys chan []byte) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	keys = make(chan []byte, 20)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				for {
+					m, err := rptp.Read(conn)
+					if err != nil {
+						return
+					}
+					if isKey(append(slices.Clone(m.Payload), 0)) {
+						keys <- m.Payload
+						if !ackKeys {
+							continue
+						}
+					}
+					rptp.Write(conn, rptp.Message{Type: rptp.Ack, Frame: m.Frame, Channel: 1})
+				}
+			}()
+		}
+	}()
+	return ln.Addr().String(), keys
+}
+
+func connected(s Snapshot) bool { return s.Status == Connected }
+
+func TestPressNeedsControl(t *testing.T) {
+	addr, keys := fakeCodec(t, true)
+	c := New(addr)
+	if c.SetControl(true) == nil {
+		t.Error("control enabled while disconnected")
+	}
+	go c.Run(t.Context())
+	waitFor(t, c, "connection", connected)
+	if c.Press("1") == nil {
+		t.Error("key accepted without control")
+	}
+	if err := c.SetControl(true); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"1", "wheel+"} {
+		if err := c.Press(k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range [][]byte{{0xE5, 5, 8}, {0xE5, 6, 8}, {0xE5, 4, 1}} {
+		select {
+		case got := <-keys:
+			if !bytes.Equal(got, want) {
+				t.Errorf("got % x, want % x", got, want)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("% x never sent", want)
+		}
+	}
+	c.SetControl(false)
+	if c.Press("1") == nil {
+		t.Error("key accepted after control was turned off")
+	}
+}
+
+func TestUnacknowledgedKeyIsNotResent(t *testing.T) {
+	addr, keys := fakeCodec(t, false)
+	c := New(addr)
+	c.retryDelay = 200 * time.Millisecond
+	go c.Run(t.Context())
+	waitFor(t, c, "connection", connected)
+	c.SetControl(true)
+	c.Press("1")
+	c.Press("2")
+	waitFor(t, c, "link drop", func(s Snapshot) bool { return s.Status == Retrying })
+	waitFor(t, c, "reconnection", connected)
+	if s, _ := c.Changed(); s.Control {
+		t.Error("control survived a reconnect")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := len(keys); n != 1 {
+		t.Errorf("codec received %d key messages, want 1", n)
 	}
 }

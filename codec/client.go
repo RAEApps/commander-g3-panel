@@ -1,5 +1,6 @@
-// Package codec monitors a Tieline G3 codec's front panel. It is read-only: the
-// only messages it originates are those listed below, plus acknowledgements.
+// Package codec monitors and operates a Tieline G3 codec's front panel. Unless
+// control is enabled, the only messages it originates are those listed below,
+// plus acknowledgements.
 package codec
 
 import (
@@ -47,6 +48,7 @@ type Event struct {
 type Snapshot struct {
 	Status   Status  `json:"status"`
 	Error    string  `json:"error"`
+	Control  bool    `json:"control"` // key presses allowed
 	DeviceID string  `json:"deviceId"`
 	Version  int     `json:"version"`
 	Panel    Panel   `json:"panel"`
@@ -57,6 +59,7 @@ type Snapshot struct {
 type Client struct {
 	addr       string // host:port
 	retryDelay time.Duration
+	keys       chan [][]byte
 
 	mu    sync.Mutex
 	snap  Snapshot
@@ -65,7 +68,7 @@ type Client struct {
 
 // New returns a client for the codec at addr (host:port).
 func New(addr string) *Client {
-	return &Client{addr: addr, retryDelay: 5 * time.Second,
+	return &Client{addr: addr, retryDelay: 5 * time.Second, keys: make(chan [][]byte, 8),
 		snap: Snapshot{Status: Disconnected, Panel: newPanel()}}
 }
 
@@ -87,9 +90,40 @@ func (c *Client) Changed() (Snapshot, bool) {
 	return s, d
 }
 
+// SetControl allows or forbids key presses. Losing the connection forbids them again.
+func (c *Client) SetControl(on bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if on && c.snap.Status != Connected {
+		return errors.New("not connected")
+	}
+	c.snap.Control = on
+	c.dirty = true
+	return nil
+}
+
+// Press presses and releases a front-panel key.
+func (c *Client) Press(key string) error {
+	msgs, ok := keyMessages(key)
+	if !ok {
+		return fmt.Errorf("unknown key %q", key)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.snap.Control || c.snap.Status != Connected {
+		return errors.New("control is not enabled")
+	}
+	select {
+	case c.keys <- msgs:
+		return nil
+	default:
+		return errors.New("codec is busy; key ignored")
+	}
+}
+
 // Run monitors the codec, reconnecting after failures, until ctx is cancelled.
 func (c *Client) Run(ctx context.Context) {
-	defer c.update(func(s *Snapshot) { s.Status = Disconnected })
+	defer c.update(func(s *Snapshot) { s.Status, s.Control = Disconnected, false })
 	c.update(func(s *Snapshot) { s.Status = Connecting })
 	for {
 		err := c.session(ctx)
@@ -97,7 +131,7 @@ func (c *Client) Run(ctx context.Context) {
 			return
 		}
 		c.update(func(s *Snapshot) {
-			s.Status, s.Error = Retrying, err.Error()
+			s.Status, s.Error, s.Control = Retrying, err.Error(), false
 			s.addEvent("connection: " + err.Error())
 		})
 		select {
@@ -123,6 +157,11 @@ func (c *Client) session(parent context.Context) error {
 		}
 	}()
 
+	// Keys pressed before the last connection dropped must not reach this one.
+	// No more can arrive, as Press fails until the status is Connected.
+	for len(c.keys) > 0 {
+		<-c.keys
+	}
 	c.update(func(s *Snapshot) {
 		s.Panel = newPanel() // never show a previous session's panel as live
 		s.DeviceID, s.Version = "", 0
@@ -159,9 +198,16 @@ func (c *Client) session(parent context.Context) error {
 	defer ticker.Stop()
 
 	for {
+		// Take the next key only when idle, so presses stay in order.
+		var keys chan [][]byte
+		if len(queue) == 0 {
+			keys = c.keys
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case msgs := <-keys:
+			queue = append(queue, msgs...)
 		case err := <-readErr:
 			return fmt.Errorf("connection lost: %w", err)
 		case m := <-msgs:
@@ -193,7 +239,8 @@ func (c *Client) session(parent context.Context) error {
 			if tries > 0 && time.Since(sentAt) < ackTimeout {
 				continue
 			}
-			if tries == maxTries {
+			// A key press is never resent, lest the codec act on it twice.
+			if tries == maxTries || tries > 0 && isKey(queue[0]) {
 				return errors.New("codec stopped responding")
 			}
 			if err := send(rptp.Message{Type: rptp.DataR, Frame: frame, Channel: rptp.LocalChannel, Payload: queue[0]}); err != nil {
@@ -206,6 +253,11 @@ func (c *Client) session(parent context.Context) error {
 			}
 		}
 	}
+}
+
+// isKey reports whether req is a key press rather than a query or hello.
+func isKey(req []byte) bool {
+	return req[0] == reqHello[0] && req[1] != reqHello[1]
 }
 
 func (c *Client) handleReply(req []byte, m rptp.Message) error {

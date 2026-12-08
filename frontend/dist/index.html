@@ -29,6 +29,14 @@
   .led { width:14px; height:14px; border-radius:50%; background:#2d343c; } .led.lit { background:var(--green); box-shadow:0 0 8px var(--green); }
   #knobs { display:grid; grid-template-columns:1fr auto; gap:4px 18px; }
   #knobs span:nth-child(even) { text-align:right; font-variant-numeric:tabular-nums; }
+  #softkeys { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:10px; }
+  #wheel { display:flex; gap:8px; margin-top:8px; } #wheel button { flex:1; padding:6px 4px; white-space:nowrap; }
+  #keypad { display:grid; grid-template-columns:repeat(3,2fr) repeat(2,3fr); gap:8px; } #keypad button { padding:9px 4px; }
+  #panel button { background:#2d343c; border-color:var(--line); } #panel button:hover:enabled { background:#3a434d; }
+  #panel button:disabled { opacity:.4; cursor:default; }
+  #panel button.hang { background:#7a2527; } #panel button.hang.armed { background:var(--red); }
+  #controlLabel { display:flex; gap:6px; align-items:center; } #control { width:auto; }
+  body.control #controlLabel { color:var(--amber); font-weight:600; }
   #log { flex:1; min-height:80px; display:flex; flex-direction:column; }
   #events { flex:1; overflow:auto; margin:0; font:12px/1.5 Consolas,monospace; color:var(--dim); white-space:pre-wrap; }
 </style>
@@ -38,17 +46,20 @@
   <label for="addr">Codec IP</label><input id="addr" spellcheck="false" placeholder="192.168.0.51">
   <button id="go">Connect</button>
   <span id="status"><i></i><span id="statusText">Disconnected</span></span>
+  <label id="controlLabel"><input type="checkbox" id="control" disabled>Enable control</label>
   <span id="device"></span>
 </form>
 <div id="error" role="alert"></div>
 <div id="panel" class="stale">
   <div class="row">
-    <div class="card"><h2>Screen</h2><pre id="lcd"></pre></div>
+    <div class="card"><h2>Screen</h2><pre id="lcd"></pre>
+      <div id="softkeys"></div><div id="wheel"></div></div>
     <div class="card grow"><h2>Meters</h2><div id="meters"></div></div>
   </div>
   <div class="row">
-    <div class="card grow"><h2>Lights</h2><div class="leds" id="leds"></div></div>
-    <div class="card grow"><h2>Knobs (0-255)</h2><div id="knobs"></div></div>
+    <div class="card grow"><h2>Keypad</h2><div id="keypad"></div></div>
+    <div class="card"><h2>Lights</h2><div class="leds" id="leds"></div></div>
+    <div class="card"><h2>Knobs (0-255)</h2><div id="knobs"></div></div>
   </div>
 </div>
 <div class="card" id="log"><h2>Other codec messages</h2><pre id="events"></pre></div>

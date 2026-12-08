@@ -1,7 +1,8 @@
 # Tieline Commander
 
-Go/Wails replacement for Tieline's TLG3GUI codec controller. Currently **monitor-only**:
-`codec` must send nothing but identity queries, hellos and ACKs (a test enforces this).
+Go/Wails replacement for Tieline's TLG3GUI codec controller. It starts **monitor-only**:
+`codec` sends nothing but identity queries, hellos and ACKs (a test enforces this) until
+control is enabled, which a dropped link turns off again. Key presses are never resent.
 
 - Test: `go vet ./... && go test ./...`
 - Build: `wails build` -> `build/bin/tieline-commander.exe`

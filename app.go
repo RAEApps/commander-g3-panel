@@ -22,8 +22,9 @@ import (
 type App struct {
 	ctx context.Context
 
-	mu   sync.Mutex
-	stop func() // stops the current monitor and waits for it; nil when idle
+	mu     sync.Mutex
+	stop   func()        // stops the current monitor and waits for it; nil when idle
+	client *codec.Client // nil when idle
 }
 
 type config struct {
@@ -87,6 +88,7 @@ func (a *App) Connect(address string) error {
 		cancel()
 		wg.Wait()
 	}
+	a.client = client
 	return nil
 }
 
@@ -112,6 +114,33 @@ func (a *App) Disconnect() {
 	defer a.mu.Unlock()
 	if a.stop != nil {
 		a.stop()
-		a.stop = nil
+		a.stop, a.client = nil, nil
 	}
+}
+
+func (a *App) current() (*codec.Client, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.client == nil {
+		return nil, errors.New("not connected")
+	}
+	return a.client, nil
+}
+
+// SetControl allows or forbids key presses.
+func (a *App) SetControl(on bool) error {
+	c, err := a.current()
+	if err != nil {
+		return err
+	}
+	return c.SetControl(on)
+}
+
+// Press presses and releases a front-panel key.
+func (a *App) Press(key string) error {
+	c, err := a.current()
+	if err != nil {
+		return err
+	}
+	return c.Press(key)
 }
