@@ -373,8 +373,14 @@ func TestLines(t *testing.T) {
 		defer mu.Unlock()
 		log = append(log, text)
 	})
+	if c.InCall() {
+		t.Error("in a call before connecting")
+	}
 	go c.Run(t.Context())
 	waitFor(t, c, "line status", ringing)
+	if !c.InCall() {
+		t.Error("not in a call")
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	for _, want := range []string{"connected to TLR350", "IP 1: Ringing", "IP 2: Connected"} {

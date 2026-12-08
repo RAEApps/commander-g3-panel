@@ -58,6 +58,35 @@ func newApp() *App {
 
 func (a *App) startup(ctx context.Context) { a.ctx = ctx }
 
+// beforeClose asks before closing the window on calls, reporting whether to keep
+// it open.
+func (a *App) beforeClose(ctx context.Context) bool {
+	names := a.inCall()
+	if len(names) == 0 {
+		return false
+	}
+	answer, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
+		Type:          runtime.QuestionDialog,
+		Title:         "Tieline Commander",
+		Message:       "In a call: " + strings.Join(names, ", ") + ". Are you sure you want to close?",
+		DefaultButton: "No",
+	})
+	return err == nil && answer != "Yes"
+}
+
+// inCall returns the names of the connected codecs that are in calls.
+func (a *App) inCall() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var names []string
+	for _, e := range a.book.Entries {
+		if s := a.sessions[e.Address]; s != nil && s.client.InCall() {
+			names = append(names, e.Name)
+		}
+	}
+	return names
+}
+
 func (a *App) shutdown(context.Context) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

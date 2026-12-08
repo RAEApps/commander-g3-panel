@@ -27,6 +27,7 @@
   .codec.control .controlLabel { color:var(--red); font-weight:600; }
   .wrap { transition:opacity .2s; } .wrap.stale { opacity:.5; }
   dialog { width:min(920px,94vw); max-height:90vh; border:1px solid var(--line); border-radius:8px; background:#eff0f1; color:var(--text); padding:16px 20px; } dialog::backdrop { background:#0006; }
+  #sure { width:min(460px,94vw); } .sureButtons { display:flex; gap:8px; justify-content:flex-end; margin-bottom:0; }
   h2 { font-size:17px; margin:0; } h3 { font-size:14px; margin:16px 0 8px; } dialog header { justify-content:space-between; margin-bottom:10px; }
   table { width:100%; border-collapse:collapse; background:#fff; } th, td { text-align:left; padding:6px 8px; border:1px solid #d2d4d6; overflow-wrap:anywhere; }
   .buttons { white-space:nowrap; width:1%; } .buttons button { padding:2px 9px; margin-right:5px; }
@@ -92,6 +93,14 @@
     <label>Contact<input name="f_contact"></label>
     <label>Notes<input name="f_notes"></label>
     <div class="row"><button id="save">Save and add</button><button type="button" id="test">Test connection</button><button type="button" id="cancel" hidden>Cancel</button><span id="bookError" class="error" role="alert"></span></div>
+  </form>
+</dialog>
+<dialog id="sure" aria-labelledby="sureTitle">
+  <form method="dialog">
+    <h2 id="sureTitle">Are you sure you want to disconnect?</h2>
+    <p>In a call:</p>
+    <ul id="sureList"></ul>
+    <p class="sureButtons"><button value="" autofocus>Stay connected</button> <button value="yes">Disconnect</button></p>
   </form>
 </dialog>
 <dialog id="about" aria-labelledby="aboutTitle">

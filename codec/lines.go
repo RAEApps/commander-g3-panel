@@ -2,6 +2,7 @@ package codec
 
 import (
 	"fmt"
+	"slices"
 
 	"tieline-commander/rptp"
 )
@@ -78,6 +79,13 @@ func (s *Snapshot) forgetLine(kind, instance byte) {
 			l.State, l.Active, l.Ringing = "", false, false
 		}
 	}
+}
+
+// InCall reports whether any line is in a call, or setting one up.
+func (c *Client) InCall() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.ContainsFunc(c.snap.Lines, func(l Line) bool { return l.Active })
 }
 
 // statusRequest returns the nth line status query, cycling through the lines.

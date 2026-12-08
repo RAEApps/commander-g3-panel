@@ -43,8 +43,12 @@ function codecPanel(address) {
   controlBox.type = 'checkbox';
   controlLabel.append(controlBox, 'Enable control');
   status.append(el('i'), statusText);
-  const go = action('Connect', () => (active ? disconnect() : connect()));
-  const hide = action('✕', () => setStacked(address, false));
+  const go = action('Connect', async () => {
+    if (!active) connect(); else if (await sureToDisconnect([address])) disconnect();
+  });
+  const hide = action('✕', async () => {
+    if (await sureToDisconnect([address])) setStacked(address, false);
+  });
   hide.title = 'Disconnect and take off the window';
   hide.setAttribute('aria-label', hide.title);
   const calls = el('span', 'calls');
@@ -92,6 +96,7 @@ function codecPanel(address) {
     calls.replaceChildren(...lines.map(l => el('span', `call ${l.ringing ? 'ringing' : l.state === 'Connected' ? 'up' : ''}`, `${l.name}: ${l.state}`)));
     updateRing();
   }
+  const inCall = () => lines.map(l => `${l.name}: ${l.state}`);
   const ringing = () => lines.filter(l => l.ringing).map(l => l.name);
 
   function setActive(on) {
@@ -398,7 +403,7 @@ function codecPanel(address) {
     setActive(false);
     root.remove();
   };
-  return { root, render, connect, disconnect, remove, setEntry, ringing, name: () => name.textContent };
+  return { root, render, connect, disconnect, remove, setEntry, inCall, ringing, name: () => name.textContent };
 }
 
 // The stack of codecs, and the phonebook they're chosen from.
@@ -441,6 +446,18 @@ $('ringSound').addEventListener('change', () => {
   updateRing();
 });
 
+// sureToDisconnect asks first if any of the codecs is in a call.
+function sureToDisconnect(addresses) {
+  const busy = addresses.map(a => panels.get(a)).filter(p => p?.inCall().length);
+  if (!busy.length) return true;
+  $('sureList').replaceChildren(...busy.map(p => el('li', '', `${p.name()} (${p.inCall().join(', ')})`)));
+  $('sure').returnValue = '';
+  $('sure').showModal();
+  return new Promise(done => {
+    $('sure').addEventListener('close', () => done($('sure').returnValue === 'yes'), { once: true });
+  });
+}
+
 async function refresh() {
   try {
     book = await App.Phonebook();
@@ -474,7 +491,7 @@ async function refresh() {
     open.disabled = shown;
     open.title = 'Add to the window and connect';
     buttons.append(open, action('Edit', () => editEntry(e)), action('Delete', async b => {
-      if (confirmed(b) && await change(() => App.DeleteEntry(e.address)) && editing === e.address) editEntry();
+      if (confirmed(b) && await sureToDisconnect([e.address]) && await change(() => App.DeleteEntry(e.address)) && editing === e.address) editEntry();
     }));
     row.append(...[e.name, e.address + (e.udp ? ' (UDP)' : ''), e.location, e.contact, e.notes].map(t => el('td', '', t)), buttons);
     return row;
@@ -550,7 +567,9 @@ for (const [id, call] of [['import', () => App.Import()], ['export', () => App.E
 }
 $('openLogs').addEventListener('click', () => App.OpenLogs());
 $('connectAll').addEventListener('click', () => panels.forEach(p => p.connect()));
-$('disconnectAll').addEventListener('click', () => panels.forEach(p => p.disconnect()));
+$('disconnectAll').addEventListener('click', async () => {
+  if (await sureToDisconnect([...panels.keys()])) panels.forEach(p => p.disconnect());
+});
 $('openAbout').addEventListener('click', async () => {
   $('version').textContent = await App.Version();
   $('about').showModal();
