@@ -5,7 +5,7 @@ the codec's front panel, and its keypad and menu selector work the menus and mak
 
 Unofficial: not made or endorsed by Tieline. Tested only on a TLR300B.
 
-Download the latest version from [Releases](https://github.com/RAEApps/tieline-commander/releases).
+Download the latest version from [Releases](https://github.com/RAEApps/commander-g3-panel/releases).
 Windows warns about it on first run because it isn't signed.
 
 **The codec's control port (TCP and UDP 5550) has no login that we have found.** Keep it off the public
