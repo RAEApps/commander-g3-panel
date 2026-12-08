@@ -2,13 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -18,82 +15,125 @@ import (
 	"tieline-commander/rptp"
 )
 
-// App is the Wails backend.
+// App is the Wails backend. Codecs are identified by their IP address.
 type App struct {
 	ctx context.Context
 
-	mu     sync.Mutex
-	stop   func()        // stops the current monitor and waits for it; nil when idle
-	client *codec.Client // nil when idle
+	mu       sync.Mutex
+	dir      string // holds the phonebook
+	book     Phonebook
+	bookErr  error // why the phonebook couldn't be loaded
+	sessions map[string]*session
 }
 
-type config struct {
-	Address string `json:"address"`
+// session is a running connection to a codec.
+type session struct {
+	client *codec.Client
+	stop   func() // stops the connection and waits for it
 }
 
-func configPath() (string, error) {
+func newApp() *App {
+	a := &App{sessions: map[string]*session{}}
 	dir, err := os.UserConfigDir()
-	return filepath.Join(dir, "TielineCommander", "config.json"), err
+	if err != nil {
+		a.bookErr = err
+		return a
+	}
+	a.dir = filepath.Join(dir, "TielineCommander")
+	a.book, a.bookErr = loadPhonebook(a.dir)
+	return a
 }
 
 func (a *App) startup(ctx context.Context) { a.ctx = ctx }
 
-func (a *App) shutdown(context.Context) { a.Disconnect() }
-
-// SavedAddress returns the last codec address used, if any.
-func (a *App) SavedAddress() string {
-	var c config
-	if path, err := configPath(); err == nil {
-		if b, err := os.ReadFile(path); err == nil {
-			json.Unmarshal(b, &c)
-		}
-	}
-	return c.Address
-}
-
-func saveAddress(addr string) error {
-	path, err := configPath()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	b, err := json.Marshal(config{addr})
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, b, 0o644)
-}
-
-// Connect starts monitoring the codec at the given IP address.
-func (a *App) Connect(address string) error {
-	ip, err := netip.ParseAddr(strings.TrimSpace(address))
-	if err != nil {
-		return errors.New("enter a valid IP address, such as 192.168.0.51")
-	}
-	a.Disconnect()
-	if err := saveAddress(ip.String()); err != nil {
-		runtime.LogWarning(a.ctx, "could not save address: "+err.Error())
-	}
-
+func (a *App) shutdown(context.Context) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	ctx, cancel := context.WithCancel(a.ctx)
-	client := codec.New(net.JoinHostPort(ip.String(), rptp.DefaultPort))
-	var wg sync.WaitGroup
-	wg.Go(func() { client.Run(ctx) })
-	wg.Go(func() { a.publish(ctx, client) })
-	a.stop = func() {
-		cancel()
-		wg.Wait()
+	for address := range a.sessions {
+		a.disconnect(address)
 	}
-	a.client = client
+}
+
+// Phonebook returns the saved codecs.
+func (a *App) Phonebook() (Phonebook, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.book.clone(), a.bookErr
+}
+
+// edit changes the phonebook and saves it. a.mu must be held.
+func (a *App) edit(f func(*Phonebook) error) error {
+	if a.bookErr != nil {
+		return a.bookErr // don't overwrite a file we couldn't read
+	}
+	b := a.book.clone()
+	if err := f(&b); err != nil {
+		return err
+	}
+	if err := b.save(a.dir); err != nil {
+		return err
+	}
+	a.book = b
 	return nil
 }
 
-// publish sends state changes to the UI, at most 20 times a second.
-func (a *App) publish(ctx context.Context, client *codec.Client) {
+// SaveEntry adds e to the phonebook, or replaces the entry whose address is old.
+func (a *App) SaveEntry(old string, e Entry) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.edit(func(b *Phonebook) error {
+		if err := b.put(old, e); err != nil {
+			return err
+		}
+		if a.sessions[old] != nil && b.index(old) < 0 {
+			return errors.New("disconnect from this codec before changing its IP address")
+		}
+		return nil
+	})
+}
+
+// DeleteEntry disconnects from a codec and removes it from the phonebook.
+func (a *App) DeleteEntry(address string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.disconnect(address)
+	return a.edit(func(b *Phonebook) error { b.remove(address); return nil })
+}
+
+// SetStacked shows a codec in the window, or disconnects from it and hides it.
+func (a *App) SetStacked(address string, on bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !on {
+		a.disconnect(address)
+	}
+	return a.edit(func(b *Phonebook) error { b.setStacked(address, on); return nil })
+}
+
+// Connect starts monitoring a codec in the phonebook.
+func (a *App) Connect(address string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.book.index(address) < 0 {
+		return errors.New("that codec is not in the phonebook")
+	}
+	if a.sessions[address] != nil {
+		return nil
+	}
+	ctx, cancel := context.WithCancel(a.ctx)
+	client := codec.New(net.JoinHostPort(address, rptp.DefaultPort))
+	var wg sync.WaitGroup
+	wg.Go(func() { client.Run(ctx) })
+	wg.Go(func() { a.publish(ctx, address, client) })
+	a.sessions[address] = &session{client, func() {
+		cancel()
+		wg.Wait()
+	}}
+	return nil
+}
+
+// publish sends a codec's state changes to the UI, at most 20 times a second.
+func (a *App) publish(ctx context.Context, address string, client *codec.Client) {
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -102,43 +142,47 @@ func (a *App) publish(ctx context.Context, client *codec.Client) {
 			return
 		case <-tick.C:
 			if s, changed := client.Changed(); changed {
-				runtime.EventsEmit(a.ctx, "state", s)
+				runtime.EventsEmit(a.ctx, "state", address, s)
 			}
 		}
 	}
 }
 
-// Disconnect stops monitoring.
-func (a *App) Disconnect() {
+// Disconnect stops monitoring a codec.
+func (a *App) Disconnect(address string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.stop != nil {
-		a.stop()
-		a.stop, a.client = nil, nil
+	a.disconnect(address)
+}
+
+func (a *App) disconnect(address string) {
+	if s := a.sessions[address]; s != nil {
+		s.stop()
+		delete(a.sessions, address)
 	}
 }
 
-func (a *App) current() (*codec.Client, error) {
+func (a *App) client(address string) (*codec.Client, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.client == nil {
-		return nil, errors.New("not connected")
+	if s := a.sessions[address]; s != nil {
+		return s.client, nil
 	}
-	return a.client, nil
+	return nil, errors.New("not connected")
 }
 
-// SetControl allows or forbids key presses.
-func (a *App) SetControl(on bool) error {
-	c, err := a.current()
+// SetControl allows or forbids key presses on a codec.
+func (a *App) SetControl(address string, on bool) error {
+	c, err := a.client(address)
 	if err != nil {
 		return err
 	}
 	return c.SetControl(on)
 }
 
-// Press presses and releases a front-panel key.
-func (a *App) Press(key string) error {
-	c, err := a.current()
+// Press presses and releases a front-panel key on a codec.
+func (a *App) Press(address, key string) error {
+	c, err := a.client(address)
 	if err != nil {
 		return err
 	}

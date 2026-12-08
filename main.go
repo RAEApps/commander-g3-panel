@@ -13,11 +13,11 @@ import (
 var assets embed.FS
 
 func main() {
-	app := &App{}
+	app := newApp()
 	err := wails.Run(&options.App{
 		Title:            "Tieline Commander",
 		Width:            1200,
-		Height:           420,
+		Height:           800,
 		MinWidth:         900,
 		MinHeight:        320,
 		AssetServer:      &assetserver.Options{Assets: assets},

@@ -15,5 +15,6 @@ Needs Go 1.26 and [Wails](https://wails.io) 2.11.
     go test ./...
     wails build
 
-The app is written to `build/bin/tieline-commander.exe`. It connects in monitor mode; tick
-**Enable control** to operate the codec.
+The app is written to `build/bin/tieline-commander.exe`. Add codecs from the **Phonebook**; each gets
+its own panel in the window. They connect in monitor mode; tick **Enable control** to operate one.
+The phonebook is saved in `%AppData%\TielineCommander\phonebook.json`.
