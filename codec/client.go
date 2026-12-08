@@ -28,7 +28,8 @@ const (
 	maxTries      = 3
 	pollInterval  = 400 * time.Millisecond // between line status queries
 	maxEvents     = 100
-	maxQueued     = 8 // commands waiting to be sent; releases may exceed it
+	maxEventRate  = 50 // a second, lest a faulty codec fill the log
+	maxQueued     = 8  // commands waiting to be sent; releases may exceed it
 
 	wsaConnRefused = syscall.Errno(10061)
 )
@@ -64,6 +65,9 @@ type Snapshot struct {
 	onEvent func(text string)
 	up      map[[2]byte]bool // lines last seen connected, by type and instance
 	hungUp  time.Time        // when Hang Up was last pressed here
+
+	rateStart time.Time // of the second that rateCount counts the events of
+	rateCount int
 }
 
 // Client monitors one codec.
@@ -76,12 +80,13 @@ type Client struct {
 	mu    sync.Mutex
 	snap  Snapshot
 	dirty bool
-	held  map[string]bool // keys held down
+	held  map[string]bool // keys held down by the user
+	down  map[byte]bool   // keys whose press has been sent, until their release is answered; true once that's sent
 }
 
 // New returns a client for the codec at addr (host:port), over "tcp" or "udp".
 func New(network, addr string) *Client {
-	return &Client{network: network, addr: addr, retryDelay: 5 * time.Second, keys: make(chan [][]byte, maxQueued+32), held: map[string]bool{},
+	return &Client{network: network, addr: addr, retryDelay: 5 * time.Second, keys: make(chan [][]byte, maxQueued+32), held: map[string]bool{}, down: map[byte]bool{},
 		snap: Snapshot{Status: Disconnected, Panel: newPanel()}}
 }
 
@@ -109,8 +114,8 @@ func (c *Client) Changed() (Snapshot, bool) {
 	return s, d
 }
 
-// SetControl allows or forbids commands, releasing any held keys when forbidding
-// them. Losing the connection forbids them again.
+// SetControl allows or forbids commands. Forbidding them drops those not yet sent and
+// releases any held keys. Losing the connection forbids them again.
 func (c *Client) SetControl(on bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -118,6 +123,7 @@ func (c *Client) SetControl(on bool) error {
 		return errors.New("not connected")
 	}
 	if !on {
+		c.dropCommands()
 		for key := range c.held {
 			c.release(key)
 		}
@@ -190,11 +196,65 @@ func (c *Client) release(key string) {
 	}
 }
 
-// Holding reports whether any button is held.
-func (c *Client) Holding() bool {
+// dropCommands empties the queue of all but releases. c.mu must be held.
+func (c *Client) dropCommands() {
+	for range len(c.keys) {
+		select {
+		case msgs := <-c.keys:
+			if isRelease(msgs[0]) {
+				c.keys <- msgs
+			}
+		default: // the session took it
+		}
+	}
+}
+
+// Finish forbids commands and waits for keys that are down to be released, up to limit.
+func (c *Client) Finish(limit time.Duration) {
+	c.SetControl(false)
+	for start := time.Now(); time.Since(start) < limit; time.Sleep(10 * time.Millisecond) {
+		c.mu.Lock()
+		done := len(c.down) == 0 || c.snap.Status != Connected
+		c.mu.Unlock()
+		if done {
+			return
+		}
+	}
+}
+
+// maySend reports whether a message may be sent now, noting the keys it moves. Commands
+// may be only while control is on, except to release a key that is down.
+func (c *Client) maySend(msg []byte) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.held) > 0
+	switch {
+	case !isCommand(msg):
+		return true
+	case isRelease(msg):
+		if _, ok := c.down[msg[2]]; !ok {
+			return false // its press was dropped
+		}
+		c.down[msg[2]] = true
+		return true
+	case !c.snap.Control:
+		return false
+	case isPress(msg):
+		c.down[msg[2]] = false
+	}
+	return true
+}
+
+// unreleased returns the messages to release those keys that are down.
+func (c *Client) unreleased() [][]byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var msgs [][]byte
+	for key, sent := range c.down {
+		if !sent {
+			msgs = append(msgs, []byte{rptp.OpExec | rptp.CmdDML, dmlRelease, key})
+		}
+	}
+	return msgs
 }
 
 // SetKnob sets the headphone "volume" or "balance", 0-255. The codec must have
@@ -291,6 +351,7 @@ func (c *Client) session(parent context.Context) error {
 	}
 	c.update(func(s *Snapshot) {
 		clear(c.held)
+		clear(c.down)
 		s.Panel = newPanel() // never show a previous session's panel as live
 		s.DeviceID, s.Version = "", 0
 	})
@@ -331,6 +392,17 @@ func (c *Client) session(parent context.Context) error {
 	var tries int
 	var sentAt, lastHello, lastPoll, lastQuality time.Time
 	var poll int
+	// If the connection fails, try to release any keys left down before closing it.
+	// They aren't released on reconnecting, as that could be much later.
+	defer func() {
+		for _, msg := range c.unreleased() {
+			if send(rptp.Message{Type: rptp.DataR, Frame: nextFrame, Channel: rptp.LocalChannel, Payload: msg}) != nil {
+				c.update(func(s *Snapshot) { s.addEvent("connection lost with a key down; it may be stuck down on the codec") })
+				return
+			}
+			nextFrame = (nextFrame + 1) % 15
+		}
+	}()
 	lastFrame := -1 // of the last reliable message received
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
@@ -344,8 +416,8 @@ func (c *Client) session(parent context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case msgs := <-keys:
-			queue = append(queue, msgs...)
+		case cmd := <-keys:
+			queue = append(queue, cmd...)
 		case err := <-readErr:
 			return fmt.Errorf("connection lost: %w", err)
 		case m := <-msgs:
@@ -394,6 +466,10 @@ func (c *Client) session(parent context.Context) error {
 			if tries > 0 && time.Since(sentAt) < ackTimeout {
 				continue
 			}
+			if tries == 0 && !c.maySend(queue[0]) {
+				queue = queue[1:]
+				continue
+			}
 			// A command is never resent, lest the codec act on it twice.
 			if tries == maxTries || tries > 0 && isCommand(queue[0]) {
 				return errors.New("codec stopped responding")
@@ -415,7 +491,15 @@ func isCommand(req []byte) bool {
 	return req[0]&0xC0 == rptp.OpExec && !bytes.Equal(req, reqHello)
 }
 
+func isPress(req []byte) bool   { return isCommand(req) && req[1] == dmlPress }
+func isRelease(req []byte) bool { return isCommand(req) && req[1] == dmlRelease }
+
 func (c *Client) handleReply(req []byte, m rptp.Message) error {
+	if isRelease(req) {
+		c.mu.Lock()
+		delete(c.down, req[2])
+		c.mu.Unlock()
+	}
 	isStatus := req[0] == rptp.OpGet|cmdConnect
 	if m.Type == rptp.Nack {
 		if isStatus {
@@ -476,6 +560,16 @@ func (c *Client) handle(m rptp.Message) {
 }
 
 func (s *Snapshot) addEvent(text string) {
+	if now := time.Now(); now.Sub(s.rateStart) >= time.Second {
+		s.rateStart, s.rateCount = now, 0
+	}
+	s.rateCount++
+	if s.rateCount > maxEventRate {
+		return
+	}
+	if s.rateCount == maxEventRate {
+		text = "too many events; some left out"
+	}
 	if s.onEvent != nil {
 		s.onEvent(text)
 	}

@@ -10,7 +10,7 @@ import (
 
 func TestPhonebook(t *testing.T) {
 	dir := t.TempDir()
-	a := &App{dir: dir, sessions: map[string]*session{}}
+	a := &App{dir: dir, closing: map[string]chan struct{}{}, sessions: map[string]*session{}}
 	check := func(what string, err error, ok bool) {
 		t.Helper()
 		if (err == nil) != ok {
@@ -100,6 +100,59 @@ func TestLog(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(files[0]); !strings.HasSuffix(string(b), "  Arena (10.0.0.1)  IP 1: Ringing\r\n") {
 		t.Errorf("logged %q", b)
+	}
+}
+
+func TestLogWhenLeftRunning(t *testing.T) {
+	l := eventLog{dir: t.TempDir(), day: "2020-12-31"}
+	old := filepath.Join(l.dir, "2020-01-01.log")
+	os.WriteFile(old, nil, 0o644)
+	l.write("a", "one\r\ntwo\x1b"+strings.Repeat("x", 5000))
+	if _, err := os.Stat(old); err == nil {
+		t.Error("old log kept after the date changed")
+	}
+	path := filepath.Join(l.dir, l.day+".log")
+	b, _ := os.ReadFile(path)
+	if strings.Count(string(b), "\n") != 1 || strings.Contains(string(b), "\x1b") || len(b) > 600 {
+		t.Errorf("logged %d bytes: %.80q", len(b), b)
+	}
+	os.Truncate(path, maxLogSize)
+	l.write("a", "too much")
+	if info, _ := os.Stat(path); info.Size() != maxLogSize {
+		t.Error("log grew past its limit")
+	}
+}
+
+// A codec that takes time to stop mustn't hold up the others.
+func TestDisconnectDoesNotBlockOthers(t *testing.T) {
+	stopping, stop := make(chan struct{}), make(chan struct{})
+	a := &App{dir: t.TempDir(), closing: map[string]chan struct{}{}, sessions: map[string]*session{
+		"10.0.0.1": {stop: func() { close(stopping); <-stop }},
+	}}
+	done := make(chan struct{})
+	go func() { a.Disconnect("10.0.0.1"); close(done) }()
+	<-stopping
+	if _, err := a.Phonebook(); err != nil { // hangs if blocked
+		t.Error(err)
+	}
+	if _, err := a.Test("10.0.0.1", false); err == nil {
+		t.Error("connected to a codec still being disconnected")
+	}
+	close(stop)
+	<-done
+	if len(a.closing) != 0 || len(a.sessions) != 0 {
+		t.Error("session left behind")
+	}
+}
+
+func TestFailedSaveKeepsConnection(t *testing.T) {
+	a := &App{dir: t.TempDir()}
+	a.SaveEntry("", Entry{Name: "a", Address: "10.0.0.1"})
+	a.SetStacked("10.0.0.1", true)
+	a.sessions = map[string]*session{"10.0.0.1": {stop: func() { t.Error("disconnected") }}}
+	a.bookErr = os.ErrPermission
+	if a.SetStacked("10.0.0.1", false) == nil || a.DeleteEntry("10.0.0.1") == nil {
+		t.Error("no error")
 	}
 }
 

@@ -77,7 +77,15 @@ func (p Phonebook) save(dir string) error {
 	}
 	// Replace the file in one step, so a crash can't leave half a phonebook.
 	path := filepath.Join(dir, "phonebook.json")
-	if err := os.WriteFile(path+".tmp", b, 0o644); err != nil {
+	f, err := os.Create(path + ".tmp")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync() // or a power cut could leave it empty
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
 	return os.Rename(path+".tmp", path)

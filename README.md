@@ -27,4 +27,4 @@ from the codec's screen, so it can't tell while the codec's menus are open.
 Codecs connect over TCP; UDP is available per codec but has only been tested in monitor mode.
 
 The codec list is saved in `%AppData%\TielineCommander\phonebook.json`.
-Daily logs, including the keys pressed, are kept in `logs` beside it for 90 days.
+Daily logs, including the keys pressed, are kept in `logs` beside it for 90 days, up to 20 MB a day.

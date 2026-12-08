@@ -28,9 +28,6 @@ function confirmed(b) {
   return false;
 }
 
-let lastScroll = 0;
-window.addEventListener('scroll', () => { lastScroll = Date.now(); });
-
 // codecPanel builds the panel of one codec in the stack.
 function codecPanel(address) {
   const root = el('section', 'codec'), bar = el('div', 'codecbar');
@@ -168,8 +165,6 @@ function codecPanel(address) {
     send(() => App.Press(address, key));
   }
 
-  // holdButton acts like the real button: down while the mouse is. If it was down
-  // for latchAfter ms it stays down until the next click, as in the original.
   const holds = [];
   function holdButton(key, cls, title, latchAfter) {
     const b = el('button', cls);
@@ -178,39 +173,12 @@ function codecPanel(address) {
     b.title = title;
     b.setAttribute('aria-label', title);
     b.dataset.key = key;
-    let down = 0, latched = false;
-    const show = () => b.classList.toggle('held', down > 0 || latched);
-    const hold = () => send(() => App.Hold(address, key));
-    const release = () => send(() => App.Release(address, key));
-    function up(latch) {
-      if (!down) return;
-      latched = latch && Date.now() - down >= latchAfter;
-      down = 0;
-      if (!latched) release();
-      show();
-    }
-    b.addEventListener('pointerdown', e => {
-      if (!control || e.button !== 0) return;
-      if (latched) {
-        latched = false;
-        release();
-      } else {
-        b.setPointerCapture(e.pointerId);
-        down = Date.now();
-        hold();
-      }
-      show();
-    });
-    b.addEventListener('pointerup', () => up(true));
-    b.addEventListener('pointercancel', () => up(false));
-    b.addEventListener('lostpointercapture', () => up(false));
-    b.addEventListener('click', e => {
-      if (e.detail !== 0 || !control) return; // the mouse is handled above; this is the keyboard
-      if (latched) release(); else if (latchAfter === 0) hold(); else press(key);
-      latched = latchAfter === 0 && !latched;
-      show();
-    });
-    holds.push({ up: () => up(false), reset: () => { down = 0; latched = false; show(); } });
+    holds.push(holdControl(b, latchAfter, {
+      usable: () => control,
+      hold: () => send(() => App.Hold(address, key)),
+      release: () => send(() => App.Release(address, key)),
+      press: () => press(key),
+    }));
     return b;
   }
   const onBlur = () => holds.forEach(h => h.up());
@@ -286,46 +254,7 @@ function codecPanel(address) {
       return b;
     }),
   };
-  // knobControl lets a headphone knob be dragged, scrolled or moved with the arrow
-  // keys, always from where the codec says it is.
   const settings = {};
-  function knobControl(key, knob) {
-    let wanted = null, sending = false, from = null;
-    const now = () => settings[key] ?? -1;
-    const usable = () => control && now() >= 0;
-    async function set(v) {
-      wanted = Math.max(0, Math.min(255, Math.round(v)));
-      showKnob(key, wanted);
-      if (sending) return;
-      sending = true;
-      while (wanted !== null) {
-        const next = wanted;
-        wanted = null;
-        await send(() => App.SetKnob(address, key, next));
-        await new Promise(r => setTimeout(r, 120)); // don't flood the codec
-      }
-      sending = false;
-    }
-    knob.addEventListener('pointerdown', e => {
-      if (!usable() || e.button !== 0) return;
-      knob.setPointerCapture(e.pointerId);
-      from = { y: e.clientY, v: now() };
-    });
-    knob.addEventListener('pointermove', e => { if (from && usable()) set(from.v + (from.y - e.clientY)); });
-    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) knob.addEventListener(ev, () => { from = null; });
-    knob.addEventListener('wheel', e => {
-      if (!usable() || !e.deltaY || Date.now() - lastScroll < 500) return;
-      e.preventDefault();
-      set(now() - Math.sign(e.deltaY) * 4);
-    }, { passive: false });
-    knob.addEventListener('keydown', e => {
-      const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
-      if (!by || !usable()) return;
-      e.preventDefault();
-      set(now() + by * 4);
-    });
-    knob.busy = () => from !== null || sending;
-  }
   function showKnob(key, v) {
     settings[key] = v;
     dials[key].classList.toggle('unknown', v < 0);
@@ -343,7 +272,12 @@ function codecPanel(address) {
     dials[key].setAttribute('aria-label', `Headphone ${key}`);
     dials[key].setAttribute('aria-valuemin', 0);
     dials[key].setAttribute('aria-valuemax', 255);
-    knobControl(key, dials[key]);
+    knobControl(dials[key], {
+      now: () => settings[key] ?? -1,
+      usable: () => control && settings[key] >= 0,
+      show: v => showKnob(key, v),
+      set: v => send(() => App.SetKnob(address, key, v)),
+    });
   }
 
   // The menu selector: click its arrows, or roll the mouse wheel over it or the screen.
@@ -364,41 +298,13 @@ function codecPanel(address) {
     dial.append(b);
   }
   dial.append(keyButton('wheel', 'select', 'Select'));
-  // Notches go to the codec one at a time, as fast as it takes them. Those left over
-  // are dropped if the mouse moves away, so the selector can't run on by itself.
-  let scrolled = 0, notches = 0, stepper = null;
-  function step() {
-    if (!control) notches = 0;
-    if (!notches) {
-      clearInterval(stepper);
-      stepper = null;
-      return;
-    }
-    const by = Math.sign(notches);
-    notches -= by;
-    turn(by);
-    press(by > 0 ? 'wheel+' : 'wheel-');
-  }
-  for (const target of [dial, lcd]) {
-    target.addEventListener('wheel', e => {
-      // Scrolling the stack past a codec mustn't turn its selector.
-      if (!control || !e.deltaY || e.ctrlKey || Date.now() - lastScroll < 500) return;
-      e.preventDefault();
-      // A mouse sends a whole notch at once; a touchpad, many small parts of one.
-      if (Math.sign(e.deltaY) !== Math.sign(scrolled)) scrolled = 0;
-      const size = Math.abs(e.deltaY);
-      scrolled += Math.sign(e.deltaY) * (e.deltaMode !== 0 || size >= 40 ? Math.max(1, Math.round(size / 100)) : size / 100);
-      const whole = Math.trunc(scrolled);
-      if (!whole) return;
-      scrolled -= whole;
-      if (Math.sign(whole) !== Math.sign(notches)) notches = 0;
-      notches = Math.max(-5, Math.min(5, notches + whole));
-      if (stepper) return;
-      stepper = setInterval(step, 110);
-      step();
-    }, { passive: false });
-    target.addEventListener('pointerleave', () => { scrolled = notches = 0; });
-  }
+  wheelControl([dial, lcd], {
+    usable: () => control,
+    step: by => {
+      turn(by);
+      press(by > 0 ? 'wheel+' : 'wheel-');
+    },
+  });
 
   [
     ['enter', 'ENTER DIAL', 'clear', 'CLEAR', '1', '2', '3'],
@@ -491,11 +397,21 @@ const panels = new Map();
 let book = { entries: [], stack: [] };
 
 // Incoming, dropped and poor calls show in a banner, and sound unless that's turned off.
-let audio, ringTimer;
+let audio, starting = false, ringTimer;
 const beep = () => tones([[0, 880], [.25, 660]]);
 function tones(list) {
   audio ||= new AudioContext();
-  audio.resume();
+  if (audio.state !== 'running') {
+    // Until it starts, sounds would pile up and then all play at once.
+    if (starting) return;
+    starting = true;
+    const asked = Date.now();
+    audio.resume().catch(() => {}).then(() => {
+      starting = false;
+      if (audio.state === 'running' && Date.now() - asked < 1000) tones(list);
+    });
+    return;
+  }
   list.forEach(([at, hz]) => {
     const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + at;
     o.frequency.value = hz;

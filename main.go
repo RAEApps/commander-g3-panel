@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"log"
+	"os"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -13,6 +14,8 @@ import (
 var assets embed.FS
 
 func main() {
+	// Let alerts sound before the user has clicked anything.
+	os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--autoplay-policy=no-user-gesture-required")
 	app := newApp()
 	err := wails.Run(&options.App{
 		Title:            "Commander G3 Panel",
@@ -26,6 +29,10 @@ func main() {
 		OnBeforeClose:    app.beforeClose,
 		OnShutdown:       app.shutdown,
 		Bind:             []any{app},
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId:               "RAEApps.CommanderG3Panel",
+			OnSecondInstanceLaunch: app.secondCopy,
+		},
 	})
 	if err != nil {
 		log.Fatal(err)

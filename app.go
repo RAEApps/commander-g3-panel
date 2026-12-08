@@ -6,15 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"tieline-commander/codec"
@@ -33,6 +36,7 @@ type App struct {
 	book     Phonebook
 	bookErr  error // why the phonebook couldn't be loaded
 	sessions map[string]*session
+	closing  map[string]chan struct{} // connections being stopped; closed when done
 	log      eventLog
 }
 
@@ -43,7 +47,7 @@ type session struct {
 }
 
 func newApp() *App {
-	a := &App{sessions: map[string]*session{}}
+	a := &App{sessions: map[string]*session{}, closing: map[string]chan struct{}{}}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		a.bookErr = err
@@ -52,7 +56,7 @@ func newApp() *App {
 	a.dir = filepath.Join(dir, "TielineCommander") // the app's old name, so saved codecs carry over
 	a.book, a.bookErr = loadPhonebook(a.dir)
 	a.log.dir = filepath.Join(a.dir, "logs")
-	a.log.open()
+	a.log.open() // if it fails, so will writing, which mustn't stop the app
 	return a
 }
 
@@ -89,9 +93,20 @@ func (a *App) inCall() []string {
 
 func (a *App) shutdown(context.Context) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	for address := range a.sessions {
-		a.disconnect(address)
+	addresses := slices.Collect(maps.Keys(a.sessions))
+	a.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, address := range addresses {
+		wg.Go(func() { a.disconnect(address) })
+	}
+	wg.Wait()
+}
+
+// secondCopy shows the window when the app is started again.
+func (a *App) secondCopy(options.SecondInstanceData) {
+	if a.ctx != nil {
+		runtime.WindowUnminimise(a.ctx)
+		runtime.Show(a.ctx)
 	}
 }
 
@@ -136,25 +151,36 @@ func (a *App) SaveEntry(old string, e Entry) error {
 // DeleteEntry disconnects from a codec and removes it from the phonebook.
 func (a *App) DeleteEntry(address string) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.disconnect(address)
-	return a.edit(func(b *Phonebook) error { b.remove(address); return nil })
+	err := a.edit(func(b *Phonebook) error { b.remove(address); return nil })
+	a.mu.Unlock()
+	if err == nil {
+		a.disconnect(address)
+	}
+	return err
 }
 
 // SetStacked shows a codec in the window, or disconnects from it and hides it.
 func (a *App) SetStacked(address string, on bool) error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if !on {
+	err := a.edit(func(b *Phonebook) error { b.setStacked(address, on); return nil })
+	a.mu.Unlock()
+	if err == nil && !on {
 		a.disconnect(address)
 	}
-	return a.edit(func(b *Phonebook) error { b.setStacked(address, on); return nil })
+	return err
 }
 
 // Connect starts monitoring a codec in the phonebook.
 func (a *App) Connect(address string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	// The codec takes one controller at a time, so let any old connection finish.
+	for a.closing[address] != nil {
+		done := a.closing[address]
+		a.mu.Unlock()
+		<-done
+		a.mu.Lock()
+	}
 	i := a.book.index(address)
 	if i < 0 {
 		return errors.New("that codec is not in the codec list")
@@ -171,10 +197,7 @@ func (a *App) Connect(address string) error {
 	wg.Go(func() { client.Run(ctx) })
 	wg.Go(func() { a.publish(ctx, address, client) })
 	a.sessions[address] = &session{client, func() {
-		if client.Holding() {
-			client.SetControl(false)
-			time.Sleep(400 * time.Millisecond) // let the releases go out
-		}
+		client.Finish(2 * time.Second)
 		cancel()
 		wg.Wait()
 	}}
@@ -200,8 +223,8 @@ func (a *App) publish(ctx context.Context, address string, client *codec.Client)
 // Disconnect stops monitoring a codec.
 func (a *App) Disconnect(address string) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.remember(address, false)
+	a.mu.Unlock()
 	a.disconnect(address)
 }
 
@@ -221,11 +244,26 @@ func (a *App) DismissDrops(address string) error {
 	return nil
 }
 
+// disconnect stops a codec's connection, if any. It can take a while, so a.mu must not
+// be held, lest it hold up the other codecs.
 func (a *App) disconnect(address string) {
-	if s := a.sessions[address]; s != nil {
-		s.stop()
-		delete(a.sessions, address)
+	a.mu.Lock()
+	s := a.sessions[address]
+	if s == nil {
+		a.mu.Unlock()
+		return
 	}
+	done := make(chan struct{})
+	delete(a.sessions, address)
+	a.closing[address] = done
+	a.mu.Unlock()
+
+	s.stop()
+
+	a.mu.Lock()
+	delete(a.closing, address)
+	a.mu.Unlock()
+	close(done)
 }
 
 func (a *App) client(address string) (*codec.Client, error) {
@@ -290,7 +328,7 @@ func (a *App) Test(address string, udp bool) (string, error) {
 		return "", errBadAddress
 	}
 	a.mu.Lock()
-	open := a.sessions[ip.String()] != nil
+	open := a.sessions[ip.String()] != nil || a.closing[ip.String()] != nil
 	a.mu.Unlock()
 	if open {
 		return "", errors.New("that codec is already connected in this window")

@@ -241,8 +241,10 @@ func TestUnacknowledgedKeyIsNotResent(t *testing.T) {
 		t.Error("control survived a reconnect")
 	}
 	time.Sleep(300 * time.Millisecond)
-	if n := len(keys); n != 1 {
-		t.Errorf("codec received %d key messages, want 1", n)
+	// The key is let go before closing the connection, but never pressed again.
+	expect(t, keys, []byte{0xE5, 5, 8}, []byte{0xE5, 6, 8})
+	if n := len(keys); n != 0 {
+		t.Errorf("codec received %d more key messages", n)
 	}
 }
 
@@ -295,7 +297,7 @@ func TestHold(t *testing.T) {
 			t.Fatal("held buttons not released")
 		}
 	}
-	if !released[9] || !released[6] || c.Holding() {
+	if !released[9] || !released[6] || len(c.held) > 0 {
 		t.Errorf("released %v", released)
 	}
 }
