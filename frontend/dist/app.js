@@ -471,7 +471,23 @@ function sureToDisconnect(addresses) {
   });
 }
 
+// fitWindow makes the window just tall enough for the codecs, if the screen is.
+async function fitWindow(center) {
+  const rt = window.runtime, root = document.documentElement;
+  if (!panels.size || await rt.WindowIsMaximised()) return;
+  const size = await rt.WindowGetSize();
+  root.style.overflow = 'hidden'; // a scroll bar would narrow the codecs
+  const height = Math.ceil(document.body.getBoundingClientRect().height) + 1 + size.h - window.innerHeight;
+  root.style.overflow = '';
+  const fitted = Math.min(height, screen.availHeight);
+  rt.WindowSetSize(size.w, fitted);
+  if (!center && window.screenY + fitted <= (screen.availTop || 0) + screen.availHeight) return;
+  await new Promise(r => setTimeout(r, 100)); // let it resize
+  rt.WindowCenter();
+}
+
 async function refresh() {
+  const before = panels.size;
   try {
     book = await App.Phonebook();
   } catch (err) {
@@ -495,6 +511,7 @@ async function refresh() {
   });
   $('empty').hidden = stack.length > 0;
   $('connectAll').hidden = $('disconnectAll').hidden = stack.length < 2;
+  if (stack.length !== before) fitWindow(!before);
 
   disarm();
   $('entries').replaceChildren(...[...entries.values()].map(e => {
@@ -594,6 +611,27 @@ for (const [id, call] of [['import', () => App.Import()], ['export', () => App.E
     if (msg) $('bookError').textContent = msg;
   });
 }
+function settingsResult(text) {
+  $('settingsResult').textContent = text;
+  $('settingsResult').hidden = !text;
+}
+$('exportSettings').addEventListener('click', async () => {
+  try {
+    settingsResult(await App.ExportSettings($('ringSound').checked));
+  } catch (err) {
+    settingsResult(String(err));
+  }
+});
+$('importSettings').addEventListener('click', async () => {
+  try {
+    const s = await App.ImportSettings();
+    if (!s) return;
+    localStorage.setItem('ringSound', s.alertSounds ? 'on' : 'off');
+    location.reload();
+  } catch (err) {
+    settingsResult(String(err));
+  }
+});
 $('openLogs').addEventListener('click', () => App.OpenLogs());
 $('connectAll').addEventListener('click', () => panels.forEach(p => p.connect()));
 $('disconnectAll').addEventListener('click', async () => {
@@ -601,6 +639,7 @@ $('disconnectAll').addEventListener('click', async () => {
 });
 $('openAbout').addEventListener('click', async () => {
   $('version').textContent = await App.Version();
+  $('settingsResult').hidden = true;
   $('about').showModal();
 });
 $('closeAbout').addEventListener('click', () => $('about').close());

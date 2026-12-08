@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -543,20 +544,43 @@ func (c *Client) handleReply(req []byte, m rptp.Message) error {
 }
 
 func (c *Client) handle(m rptp.Message) {
-	if len(m.Payload) == 0 || m.Payload[0]&0x3F == rptp.CmdHeartbeat || m.Payload[0]&0x3F == cmdVolume {
+	if len(m.Payload) == 0 {
+		return
+	}
+	cmd := m.Payload[0] & 0x3F
+	switch cmd {
+	case rptp.CmdHeartbeat, cmdVolume, cmdBitrate, cmdRemoteControl:
+		return
+	case cmdDebug:
+		if text := debugText(m.Payload[1:]); text != "" {
+			c.update(func(s *Snapshot) { s.addEvent("codec: " + text) })
+		}
 		return
 	}
 	c.update(func(s *Snapshot) {
 		if d, ok := dmlData(m); ok {
-			if d[0] == 10 || s.Panel.apply(d) { // 10: codec asks for our knob positions; never answered
+			if d[0] == dmlGetPots || d[0] == dmlCallState || s.Panel.apply(d) {
 				return
 			}
 		}
-		if p := m.Payload; p[0]&0x3F == cmdConnect && len(p) >= 4 && s.setLine(p[1], p[2], p[3]) {
+		if p := m.Payload; cmd == cmdConnect && len(p) >= 4 && s.setLine(p[1], p[2], p[3]) {
 			return
 		}
-		s.addEvent(fmt.Sprintf("command %d: % x", m.Payload[0]&0x3F, m.Payload[1:]))
+		s.addEvent(fmt.Sprintf("unrecognized message %d: % x", cmd, m.Payload[1:]))
 	})
+}
+
+// debugText returns the text of a debug message, or "" if it's of no use to the user.
+func debugText(d []byte) string {
+	if len(d) == 0 || d[0] == debugRTP || d[0] == debugThreads {
+		return ""
+	}
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < 0x20 || r > 0x7E {
+			return ' '
+		}
+		return r
+	}, string(d[1:])))
 }
 
 func (s *Snapshot) addEvent(text string) {

@@ -16,7 +16,7 @@
   #incoming button.dropped { background:#b45309; border-color:#78350f; animation:none; }
   .calls { display:flex; gap:6px; } .call { padding:1px 8px; border-radius:9px; background:#f6dca6; font-size:13px; white-space:nowrap; } .call.up { background:#bfe8cb; } .call.poor { background:#b45309; color:#fff; } .call.ringing { background:#c8151b; color:#fff; animation:ring 1s infinite; }
   @keyframes ring { 50% { opacity:.55; } }
-  #about { width:min(440px,94vw); }
+  #about { width:min(520px,94vw); }
   header { display:flex; align-items:center; gap:12px; }
   #stack { display:flex; flex-direction:column; gap:12px; }
   .codec { background:#e3e4e5; border:2px solid var(--line); border-radius:6px; padding:6px; } .codec.control { border-color:var(--red); }
@@ -79,7 +79,7 @@
 </style>
 </head>
 <body>
-<header><button type="button" id="openBook">Codecs</button><button type="button" id="connectAll" hidden>Connect all</button><button type="button" id="disconnectAll" hidden>Disconnect all</button><label class="ringLabel"><input type="checkbox" id="ringSound">Alert sounds</label><button type="button" id="openAbout">About</button></header>
+<header><button type="button" id="openBook">Codecs</button><button type="button" id="connectAll" hidden>Connect all</button><button type="button" id="disconnectAll" hidden>Disconnect all</button><label class="ringLabel"><input type="checkbox" id="ringSound">Alert sounds</label><button type="button" id="openAbout">Settings</button></header>
 <div id="incoming" role="alert" hidden></div>
 <div id="stack"></div>
 <p id="empty" class="dim" hidden>No codecs here yet. Click Codecs to add one.</p>
@@ -107,9 +107,11 @@
   </form>
 </dialog>
 <dialog id="about" aria-labelledby="aboutTitle">
-  <header><h2 id="aboutTitle">Commander G3 Panel</h2><button type="button" id="closeAbout">Close</button></header>
-  <p>Version <span id="version"></span></p>
-  <p><button type="button" id="openLogs">Open log folder</button></p>
+  <header><h2 id="aboutTitle">Settings</h2><button type="button" id="closeAbout">Close</button></header>
+  <p><button type="button" id="importSettings">Import settings…</button> <button type="button" id="exportSettings">Export settings…</button> <button type="button" id="openLogs">Open log folder</button></p>
+  <p id="settingsResult" role="status" hidden></p>
+  <h3>About</h3>
+  <p>Commander G3 Panel <span id="version"></span></p>
   <p>Controls Tieline Commander G3 TLR300B codecs. Unofficial: not made or endorsed by Tieline.</p>
 </dialog>
 <script src="controls.js"></script>

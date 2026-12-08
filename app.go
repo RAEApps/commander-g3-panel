@@ -91,7 +91,9 @@ func (a *App) inCall() []string {
 	return names
 }
 
-func (a *App) shutdown(context.Context) {
+func (a *App) shutdown(context.Context) { a.disconnectAll() }
+
+func (a *App) disconnectAll() {
 	a.mu.Lock()
 	addresses := slices.Collect(maps.Keys(a.sessions))
 	a.mu.Unlock()
@@ -373,24 +375,29 @@ var jsonFiles = []runtime.FileFilter{{DisplayName: "Codec list (*.json)", Patter
 
 // Export saves the codec list to a file the user picks, returning what it did.
 func (a *App) Export() (string, error) {
-	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		Title: "Export codecs", DefaultFilename: "tieline-codecs.json", Filters: jsonFiles})
-	if err != nil || path == "" {
-		return "", err
-	}
 	book, err := a.Phonebook()
 	if err != nil {
 		return "", err
 	}
 	book.Stack, book.Connected = nil, nil // which codecs are in use is this PC's business
-	b, err := json.MarshalIndent(book, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(path, b, 0o644); err != nil {
+	path, err := a.export("Export codecs", "tieline-codecs.json", book)
+	if err != nil || path == "" {
 		return "", err
 	}
 	return fmt.Sprintf("Exported %d.", len(book.Entries)), nil
+}
+
+// export saves v to a file the user picks, returning its path, or "" if they cancel.
+func (a *App) export(title, name string, v any) (string, error) {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{Title: title, DefaultFilename: name, Filters: jsonFiles})
+	if err != nil || path == "" {
+		return "", err
+	}
+	return path, os.WriteFile(path, b, 0o644)
 }
 
 // Import adds codecs from a file the user picks, returning what it did.

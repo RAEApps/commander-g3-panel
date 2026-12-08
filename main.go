@@ -19,8 +19,8 @@ func main() {
 	app := newApp()
 	err := wails.Run(&options.App{
 		Title:            "Commander G3 Panel",
-		Width:            1200,
-		Height:           800,
+		Width:            900, // the page sets the height to fit the codecs
+		Height:           600,
 		MinWidth:         900,
 		MinHeight:        320,
 		AssetServer:      &assetserver.Options{Assets: assets},

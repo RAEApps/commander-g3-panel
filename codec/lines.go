@@ -9,9 +9,16 @@ import (
 )
 
 const (
-	cmdVolume    byte = 11 // not decoded; the codec can send bursts of these
-	cmdConnect   byte = 15
-	cmdLineTypes byte = 36
+	cmdVolume        byte = 11 // not decoded; the codec can send bursts of these
+	cmdConnect       byte = 15
+	cmdBitrate       byte = 17 // sent on connecting a call; not decoded
+	cmdRemoteControl byte = 19 // whether a call's two codecs can control each other
+	cmdDebug         byte = 20 // a source, then text
+	cmdLineTypes     byte = 36
+
+	// Sources of debug messages about the codec's workings.
+	debugRTP     = 0xFB
+	debugThreads = 0xFD
 )
 
 var reqLineTypes = []byte{rptp.OpGet | cmdLineTypes}

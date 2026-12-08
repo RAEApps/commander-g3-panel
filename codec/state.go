@@ -15,6 +15,8 @@ const (
 	dmlLED          = 7
 	dmlPot          = 8
 	dmlVU           = 9
+	dmlGetPots      = 10 // asks for our knob positions; never answered
+	dmlCallState    = 11 // not decoded; sent as calls start and end
 	dmlSetVULabel   = 22
 	dmlClearVULabel = 24
 )
