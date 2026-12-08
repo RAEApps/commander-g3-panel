@@ -2,7 +2,7 @@
 
 Go/Wails replacement for Tieline's TLG3GUI codec controller. It starts **monitor-only**:
 `codec` sends nothing but queries, hellos and ACKs (a test enforces this) until
-control is enabled, which a dropped link turns off again. Commands (keys, dial, hang up)
+control is enabled, which a dropped link turns off again. Commands (key presses)
 are never resent. The codec accepts one TCP controller at a time.
 
 - Test: `go vet ./... && go test ./...`

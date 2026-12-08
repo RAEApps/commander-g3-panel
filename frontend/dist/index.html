@@ -51,13 +51,9 @@
   .disc { background:radial-gradient(circle at 40% 30%,#c9383b,#8e1317 55%,#5f0a0d); border-radius:50%; border:.25cqw solid #d98b8d; }
   #unit .pad { background:linear-gradient(135deg,#f6f6f6,#bfc1c3); color:#111; box-shadow:.1cqw .15cqw .25cqw #0008; }
   body:not(.control) #unit .pad { color:#555; }
-  #unit .arm, button.arm { background:#e02a2f !important; color:#fff !important; }
+  #unit .arm { background:#e02a2f !important; color:#fff !important; }
 
   .card { background:#e9eaeb; border:1px solid var(--line); border-radius:5px; padding:10px 14px; }
-  #lines { display:grid; grid-template-columns:auto auto minmax(160px,320px) auto auto 1fr; gap:6px 14px; align-items:center; }
-  #lines button { min-width:90px; grid-column:auto; } #lines button.hang { grid-column:5; }
-  #lines b { grid-column:1; } #lines input { width:100%; }
-  .state { min-width:100px; color:var(--dim); } .state.up { color:var(--green); font-weight:600; } .state.busy { color:var(--amber); font-weight:600; }
   summary { cursor:pointer; } #detail { display:flex; gap:30px; margin-top:8px; }
   #knobs { display:grid; grid-template-columns:auto auto; gap:2px 14px; align-content:start; } #knobs span:nth-child(even) { text-align:right; font-variant-numeric:tabular-nums; }
   #events { flex:1; height:170px; overflow:auto; margin:0; font:12px/1.5 Consolas,monospace; white-space:pre-wrap; }
@@ -73,7 +69,6 @@
 </form>
 <div id="panel" class="stale">
   <div id="wrap"><div id="unit"></div></div>
-  <div class="card" id="lines"></div>
 </div>
 <details class="card"><summary>Levels and codec messages</summary>
   <div id="detail"><div id="knobs"></div><pre id="events"></pre></div>

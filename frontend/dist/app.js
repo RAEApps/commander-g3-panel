@@ -26,13 +26,10 @@ function setControl(on) {
   $('control').checked = on;
   document.body.classList.toggle('control', on);
   document.querySelectorAll('#unit button').forEach(b => { b.disabled = !on; });
-  if (!on) {
-    disarm();
-    document.querySelectorAll('#lines button').forEach(b => { b.disabled = true; });
-  }
+  if (!on) disarm();
 }
 
-// Dialling and hanging up take two clicks, within 3 seconds, on the same button.
+// Hang Up takes two clicks within 3 seconds.
 let armed, armTimer;
 function disarm() {
   clearTimeout(armTimer);
@@ -60,42 +57,6 @@ async function attempt(call) {
 
 function press(key, b) {
   if (control && (key !== 'hangup' || confirmed(b))) attempt(() => window.go.main.App.Press(key));
-}
-
-let lineRows = [], lineNames = '';
-function renderLines(lines) {
-  const names = lines.map(l => l.name).join();
-  if (names !== lineNames) {
-    lineNames = names;
-    disarm();
-    $('lines').replaceChildren();
-    lineRows = lines.map(l => {
-      const row = { state: el('span', 'state'), number: el('input'), dial: el('button', '', 'Dial'), hang: el('button', 'hang', 'Hang up') };
-      row.number.value = l.number;
-      row.number.placeholder = l.name.startsWith('IP') ? 'IP address' : 'Phone number';
-      row.number.setAttribute('aria-label', `${l.name} number`);
-      row.number.addEventListener('input', () => { row.edited = true; disarm(); });
-      row.dial.type = row.hang.type = 'button';
-      row.dial.addEventListener('click', () => {
-        if (confirmed(row.dial)) attempt(() => window.go.main.App.Dial(l.name, row.number.value));
-      });
-      row.hang.addEventListener('click', () => {
-        if (confirmed(row.hang)) attempt(() => window.go.main.App.HangUp(l.name));
-      });
-      $('lines').append(el('b', '', l.name), row.state, row.number, row.dial, row.hang);
-      return row;
-    });
-  }
-  lines.forEach((l, i) => {
-    const row = lineRows[i];
-    row.state.textContent = l.state;
-    row.state.className = 'state' + (l.state === 'Connected' ? ' up' : l.canHang ? ' busy' : '');
-    if (!row.edited && l.number && row.number.value !== l.number && armed !== row.dial) row.number.value = l.number;
-    for (const [b, ok] of [[row.dial, l.canDial], [row.hang, l.canHang]]) {
-      b.disabled = !control || !ok;
-      if (b.disabled && armed === b) disarm();
-    }
-  });
 }
 
 // The rack unit, laid out as in the original program. x, y, w and h are percentages.
@@ -242,7 +203,6 @@ function render(s) {
   if (s.control !== control) setControl(s.control);
   device.textContent = s.deviceId;
   device.title = `Protocol ${s.version}`;
-  renderLines(s.lines || []);
   const p = s.panel;
   lcd.textContent = p.lcd.join('\n');
   p.meters.forEach((m, i) => {

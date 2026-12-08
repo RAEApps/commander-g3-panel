@@ -17,9 +17,9 @@ func main() {
 	err := wails.Run(&options.App{
 		Title:            "Tieline Commander",
 		Width:            1200,
-		Height:           640,
+		Height:           420,
 		MinWidth:         900,
-		MinHeight:        420,
+		MinHeight:        320,
 		AssetServer:      &assetserver.Options{Assets: assets},
 		BackgroundColour: options.NewRGB(212, 214, 216),
 		OnStartup:        app.startup,
