@@ -31,10 +31,10 @@ func TestPhonebook(t *testing.T) {
 	a.sessions["10.0.0.7"] = &session{stop: func() {}}
 	check("move while connected", a.SaveEntry("10.0.0.7", Entry{Name: "Zoo", Address: "10.0.0.8"}), false)
 	check("switch to UDP while connected", a.SaveEntry("10.0.0.7", Entry{Name: "Zoo", Address: "10.0.0.7", UDP: true}), false)
-	check("rename while connected", a.SaveEntry("10.0.0.7", Entry{Name: "Zoo 2", Address: "10.0.0.7", Hotkeys: [4]Hint{3: {Lit: " Connected "}}}), true)
+	check("rename while connected", a.SaveEntry("10.0.0.7", Entry{Name: "Zoo 2", Address: "10.0.0.7", Hotkeys: [4]Hotkey{3: {Lit: " Connected "}}}), true)
 
 	want := Phonebook{
-		Entries: []Entry{{Name: "arena", Address: "10.0.0.2"}, {Name: "Zoo 2", Address: "10.0.0.7", Hotkeys: [4]Hint{3: {Lit: "Connected"}}}},
+		Entries: []Entry{{Name: "arena", Address: "10.0.0.2"}, {Name: "Zoo 2", Address: "10.0.0.7", Hotkeys: [4]Hotkey{3: {Lit: "Connected"}}}},
 		Stack:   []string{"10.0.0.7", "10.0.0.2"},
 	}
 	if got, err := loadPhonebook(dir); err != nil || !reflect.DeepEqual(got, want) {

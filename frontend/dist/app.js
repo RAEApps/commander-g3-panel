@@ -395,12 +395,18 @@ function codecPanel(address) {
     });
   }
 
+  // hotkeysLit returns which hotkeys are lit. The codec doesn't say which already are
+  // when we connect, so those set to light during calls go by the lines too.
+  function hotkeysLit(s) {
+    const call = (s.lines || []).some(l => l.state === 'Connected');
+    return s.panel.hotkeys.map((on, i) => on || (call && !!hints[i]?.calls));
+  }
+
   let last;
   function render(s) {
     if (!active) return; // late event after Disconnect
     last = s;
     setStatus(s.status, s.error);
-    if (s.status === 'connected') showHints(s.panel.hotkeys);
     if (s.control !== control) setControl(s.control);
     setLines(s.status === 'connected' ? s.lines || [] : []);
     setDrops(s.drops || []);
@@ -413,7 +419,9 @@ function codecPanel(address) {
       meters[i].label.textContent = m.label.join('\n').trim() || `${i + 1}`;
     });
     talkback.classList.toggle('lit', p.cue[0]);
-    for (const key in lights) lights[key].forEach((e, i) => e.classList.toggle('lit', p[key][i]));
+    const lit = { ...p, hotkeys: hotkeysLit(s) };
+    for (const key in lights) lights[key].forEach((e, i) => e.classList.toggle('lit', lit[key][i]));
+    if (s.status === 'connected') showHints(lit.hotkeys);
     for (const key in dials) if (!dials[key].busy() || p[key][0] < 0) showKnob(key, p[key][0]);
     for (const key in knobs) knobs[key].forEach((e, i) => { e.textContent = p[key][i] < 0 ? '–' : p[key][i]; });
     renderEvents();
@@ -425,7 +433,7 @@ function codecPanel(address) {
 
   function setEntry(e) {
     hints = e.hotkeys || [];
-    showHints(status.classList.contains('connected') ? last?.panel.hotkeys : null);
+    if (last) render(last);
     name.textContent = e.name;
     place.textContent = [e.name === e.address ? '' : e.address, e.udp && 'UDP', e.location].filter(Boolean).join(' · ');
     place.title = [e.contact, e.notes].filter(Boolean).join('\n');
@@ -565,17 +573,24 @@ async function setStacked(address, on) {
 
 const FIELDS = ['name', 'address', 'location', 'contact', 'notes'];
 const hintInputs = [1, 2, 3, 4].map(n => {
-  const lit = el('input'), unlit = el('input');
+  const lit = el('input'), unlit = el('input'), calls = el('input');
+  calls.type = 'checkbox';
+  calls.setAttribute('aria-label', `Hotkey ${n} lights during calls`);
   lit.setAttribute('aria-label', `Hotkey ${n} hint when lit`);
   unlit.setAttribute('aria-label', `Hotkey ${n} hint when not lit`);
-  $('hints').append(el('span', '', `H${n}`), lit, unlit);
-  return { lit, unlit };
+  $('hints').append(el('span', '', `H${n}`), lit, unlit, calls);
+  return { lit, unlit, calls };
 });
 let editing = '';
 function editEntry(e) {
   editing = e ? e.address : '';
   for (const f of FIELDS) $('entry').elements[`f_${f}`].value = e ? e[f] : '';
-  hintInputs.forEach((h, i) => { for (const k in h) h[k].value = e?.hotkeys?.[i]?.[k] || ''; });
+  hintInputs.forEach((h, i) => {
+    const key = e?.hotkeys?.[i];
+    h.lit.value = key?.lit || '';
+    h.unlit.value = key?.unlit || '';
+    h.calls.checked = !!key?.calls;
+  });
   $('entry').elements.f_udp.value = e?.udp ? 'udp' : 'tcp';
   $('entryTitle').textContent = e ? `Edit ${e.name}` : 'New codec';
   $('save').textContent = e ? 'Save' : 'Save and add';
@@ -588,7 +603,7 @@ $('entry').addEventListener('submit', async ev => {
   ev.preventDefault();
   const old = editing, e = {};
   for (const f of FIELDS) e[f] = $('entry').elements[`f_${f}`].value.trim();
-  e.hotkeys = hintInputs.map(h => ({ lit: h.lit.value.trim(), unlit: h.unlit.value.trim() }));
+  e.hotkeys = hintInputs.map(h => ({ lit: h.lit.value.trim(), unlit: h.unlit.value.trim(), calls: h.calls.checked }));
   e.udp = $('entry').elements.f_udp.value === 'udp';
   const had = new Set((book.entries || []).map(x => x.address));
   if (!await change(() => App.SaveEntry(old, e))) return;

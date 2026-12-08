@@ -23,11 +23,14 @@ type Entry struct {
 	Notes    string `json:"notes"`
 	UDP      bool   `json:"udp"` // connect over UDP instead of TCP
 
-	Hotkeys [4]Hint `json:"hotkeys"`
+	Hotkeys [4]Hotkey `json:"hotkeys"`
 }
 
-// Hint is what the user wants a hotkey's mouse hint to say, either way its light is.
-type Hint struct {
+// Hotkey is how the user has set up a hotkey: what its mouse hint says when its light
+// is on or off, and whether the codec lights it during calls. The codec doesn't say
+// which hotkeys are already lit when the app connects, so the app must be told.
+type Hotkey struct {
+	Calls bool   `json:"calls"`
 	Lit   string `json:"lit"`
 	Unlit string `json:"unlit"`
 }
