@@ -12,6 +12,8 @@ import (
 	"strings"
 )
 
+var errBadAddress = errors.New("enter a valid IP address, such as 192.168.0.51")
+
 // Entry is a codec saved in the phonebook. Its address identifies it.
 type Entry struct {
 	Name     string `json:"name"`
@@ -82,7 +84,7 @@ func (p *Phonebook) put(old string, e Entry) error {
 	}
 	ip, err := netip.ParseAddr(e.Address)
 	if err != nil {
-		return errors.New("enter a valid IP address, such as 192.168.0.51")
+		return errBadAddress
 	}
 	e.Address = ip.String()
 	if e.Name == "" {

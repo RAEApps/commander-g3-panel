@@ -27,6 +27,7 @@ const (
 	ackTimeout    = 2 * time.Second
 	maxTries      = 3
 	maxEvents     = 100
+	maxQueued     = 8 // commands waiting to be sent; releases may exceed it
 
 	wsaConnRefused = syscall.Errno(10061)
 )
@@ -67,11 +68,12 @@ type Client struct {
 	mu    sync.Mutex
 	snap  Snapshot
 	dirty bool
+	held  map[string]bool // keys held down
 }
 
 // New returns a client for the codec at addr (host:port).
 func New(addr string) *Client {
-	return &Client{addr: addr, retryDelay: 5 * time.Second, keys: make(chan [][]byte, 8),
+	return &Client{addr: addr, retryDelay: 5 * time.Second, keys: make(chan [][]byte, maxQueued+32), held: map[string]bool{},
 		snap: Snapshot{Status: Disconnected, Panel: newPanel()}}
 }
 
@@ -93,12 +95,18 @@ func (c *Client) Changed() (Snapshot, bool) {
 	return s, d
 }
 
-// SetControl allows or forbids key presses. Losing the connection forbids them again.
+// SetControl allows or forbids commands, releasing any held keys when forbidding
+// them. Losing the connection forbids them again.
 func (c *Client) SetControl(on bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if on && c.snap.Status != Connected {
 		return errors.New("not connected")
+	}
+	if !on {
+		for key := range c.held {
+			c.release(key)
+		}
 	}
 	c.snap.Control = on
 	c.dirty = true
@@ -116,17 +124,89 @@ func (c *Client) Press(key string) error {
 	return c.enqueue(msgs)
 }
 
+// Hold presses a front-panel button until Release.
+func (c *Client) Hold(key string) error {
+	b, ok := buttons[key]
+	if !ok {
+		return fmt.Errorf("unknown key %q", key)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.held[key] {
+		return nil
+	}
+	if err := c.enqueue([][]byte{b.message(dmlPress)}); err != nil {
+		return err
+	}
+	c.held[key] = true
+	return nil
+}
+
+// Release releases a button, if held.
+func (c *Client) Release(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.release(key)
+}
+
+func (c *Client) release(key string) {
+	if !c.held[key] {
+		return
+	}
+	delete(c.held, key)
+	b := buttons[key]
+	select {
+	case c.keys <- [][]byte{b.message(dmlRelease)}:
+	default: // unreachable: there's room for every button
+	}
+}
+
+// Holding reports whether any button is held.
+func (c *Client) Holding() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.held) > 0
+}
+
+// SetKnob sets the headphone "volume" or "balance", 0-255. The codec must have
+// reported the knob's position, so that moving it can't make it jump.
+func (c *Client) SetKnob(knob string, v int) error {
+	if v < 0 || v > 255 {
+		return fmt.Errorf("knob position %d out of range", v)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var pot byte
+	var pos *int
+	switch knob {
+	case "volume":
+		pot, pos = potVolume, &c.snap.Panel.Volume[0]
+	case "balance":
+		pot, pos = potBalance, &c.snap.Panel.Balance[0]
+	default:
+		return fmt.Errorf("unknown knob %q", knob)
+	}
+	if *pos < 0 {
+		return errors.New("the codec hasn't reported that knob's position yet")
+	}
+	if err := c.enqueue([][]byte{{rptp.OpExec | rptp.CmdDML, dmlPot, pot, byte(v)}}); err != nil {
+		return err
+	}
+	*pos = v
+	c.dirty = true
+	return nil
+}
+
 // enqueue queues a command's messages if control is enabled. c.mu must be held.
 func (c *Client) enqueue(msgs [][]byte) error {
 	if !c.snap.Control || c.snap.Status != Connected {
 		return errors.New("control is not enabled")
 	}
-	select {
-	case c.keys <- msgs:
-		return nil
-	default:
+	if len(c.keys) >= maxQueued {
 		return errors.New("codec is busy; command ignored")
 	}
+	c.keys <- msgs // has room, as only c.mu's holder sends
+	return nil
 }
 
 // Run monitors the codec, reconnecting after failures, until ctx is cancelled.
@@ -175,6 +255,7 @@ func (c *Client) session(parent context.Context) error {
 		<-c.keys
 	}
 	c.update(func(s *Snapshot) {
+		clear(c.held)
 		s.Panel = newPanel() // never show a previous session's panel as live
 		s.DeviceID, s.Version = "", 0
 	})

@@ -244,3 +244,97 @@ func TestUnacknowledgedKeyIsNotResent(t *testing.T) {
 		t.Errorf("codec received %d key messages, want 1", n)
 	}
 }
+
+func expect(t *testing.T, sent chan []byte, want ...[]byte) {
+	t.Helper()
+	for _, w := range want {
+		select {
+		case got := <-sent:
+			if !bytes.Equal(got, w) {
+				t.Errorf("got % x, want % x", got, w)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("% x never sent", w)
+		}
+	}
+}
+
+func TestHold(t *testing.T) {
+	addr, sent := fakeCodec(t, true)
+	c := New(addr)
+	go c.Run(t.Context())
+	waitFor(t, c, "connection", connected)
+	if c.Hold("talkback") == nil {
+		t.Error("hold accepted without control")
+	}
+	c.SetControl(true)
+	if c.Hold("wheel+") == nil || c.Hold("nope") == nil {
+		t.Error("held something that isn't a button")
+	}
+	for range 2 {
+		if err := c.Hold("talkback"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.Release("input1") // not held
+	c.Release("talkback")
+	c.Hold("input2")
+	c.Hold("ppm")
+	expect(t, sent, []byte{0xE5, 5, 2}, []byte{0xE5, 6, 2}, []byte{0xE5, 5, 9}, []byte{0xE5, 5, 6})
+	c.SetControl(false)
+	released := map[byte]bool{}
+	for range 2 {
+		select {
+		case m := <-sent:
+			if m[1] != dmlRelease {
+				t.Errorf("got % x, want a release", m)
+			}
+			released[m[2]] = true
+		case <-time.After(3 * time.Second):
+			t.Fatal("held buttons not released")
+		}
+	}
+	if !released[9] || !released[6] || c.Holding() {
+		t.Errorf("released %v", released)
+	}
+}
+
+// Releases must get through even when presses are being turned away.
+func TestReleaseWhenBusy(t *testing.T) {
+	c := New("")
+	c.snap.Status, c.snap.Control = Connected, true
+	if err := c.Hold("talkback"); err != nil {
+		t.Fatal(err)
+	}
+	for c.Press("1") == nil {
+	}
+	n := len(c.keys)
+	c.Release("talkback")
+	if len(c.keys) != n+1 {
+		t.Error("release dropped")
+	}
+}
+
+func TestSetKnob(t *testing.T) {
+	c := New("")
+	c.snap.Status, c.snap.Control = Connected, true
+	if c.SetKnob("volume", 5) == nil {
+		t.Error("moved a knob whose position is unknown")
+	}
+	c.snap.Panel.Volume[0], c.snap.Panel.Balance[0] = 132, 121
+	if c.SetKnob("volume", 256) == nil || c.SetKnob("volume", -1) == nil || c.SetKnob("gain", 1) == nil {
+		t.Error("bad knob setting accepted")
+	}
+	if c.SetKnob("volume", 255) != nil || c.SetKnob("balance", 0) != nil {
+		t.Fatal("knob refused")
+	}
+	for _, want := range [][]byte{{0xE5, 8, 1, 255}, {0xE5, 8, 0, 0}} {
+		if got := <-c.keys; !bytes.Equal(got[0], want) {
+			t.Errorf("got % x, want % x", got[0], want)
+		}
+	}
+	c.snap.Control = false
+	if c.SetKnob("volume", 5) == nil || c.snap.Panel.Volume[0] != 255 {
+		t.Error("knob moved without control")
+	}
+}

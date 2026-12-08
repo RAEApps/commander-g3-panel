@@ -11,6 +11,7 @@
   input { width:160px; } input:disabled { color:var(--dim); background:#e6e7e8; }
   button { cursor:pointer; background:linear-gradient(#fff,#d9dbdd); } button:disabled { cursor:default; opacity:.55; }
   .dim { color:var(--dim); } .error { color:var(--red); margin-left:auto; }
+  #openAbout { margin-left:auto; } #about { width:min(440px,94vw); }
   header { display:flex; align-items:center; gap:12px; }
   #stack { display:flex; flex-direction:column; gap:12px; }
   .codec { background:#e3e4e5; border:2px solid var(--line); border-radius:6px; padding:6px; } .codec.control { border-color:var(--red); }
@@ -31,7 +32,7 @@
 
   /* The rack unit. Positions are percentages, as in the original's layout; 1cqw is 1% of its width. */
   .wrap { container-type:inline-size; }
-  .unit { position:relative; aspect-ratio:5; overflow:hidden; border-radius:.4cqw; border:1px solid #777; font:bold .85cqw Arial,sans-serif; color:#222;
+  .unit { position:relative; aspect-ratio:5; overflow:clip; user-select:none; border-radius:.4cqw; border:1px solid #777; font:bold .85cqw Arial,sans-serif; color:#222;
     background:linear-gradient(#8b8d8f,#b9bbbd 22%,#a2a4a6 38%,#f7f8f8 58%,#c4c6c8 74%,#8a8c8e 90%,#77797b); }
   .unit > * { position:absolute; }
   .unit button { padding:0; border-radius:.3cqw; font:bold .85cqw/1.15 Arial,sans-serif; border:1px solid #444; overflow:hidden; }
@@ -52,6 +53,7 @@
   .key::before { content:""; position:absolute; left:20%; right:20%; top:24%; height:38%; border-radius:30%; background:radial-gradient(#701c1e,#3d0d0f); border:1px solid #2226; }
   .key.lit::before { background:radial-gradient(#ff9a9a,#f11); box-shadow:0 0 .7cqw #f22; }
   .key.yellow::before { background:radial-gradient(#8f6120,#573a10); } .key.yellow.lit::before { background:radial-gradient(#ffe9a0,#ff9d00); box-shadow:0 0 .7cqw #fa0; }
+  .unit .key.held { filter:brightness(.8); outline:.2cqw solid #e02a2f; } .knob { cursor:default; } .codec.control .knob { cursor:ns-resize; touch-action:none; } .unit .key { touch-action:none; }
   .key.black::before { background:radial-gradient(#555,#191919); }
   .knob { border-radius:50%; background:radial-gradient(circle at 35% 30%,#b5b7b9,#57595b); box-shadow:.2cqw .25cqw .5cqw #0009; }
   .knob i { position:absolute; left:46%; top:5%; width:8%; height:32%; background:#ff9d1c; transform-origin:50% 140%; } .knob.unknown i { display:none; }
@@ -70,7 +72,7 @@
 </style>
 </head>
 <body>
-<header><button type="button" id="openBook">Codecs</button></header>
+<header><button type="button" id="openBook">Codecs</button><button type="button" id="connectAll" hidden>Connect all</button><button type="button" id="disconnectAll" hidden>Disconnect all</button><button type="button" id="openAbout">About</button></header>
 <div id="stack"></div>
 <p id="empty" class="dim" hidden>No codecs here yet. Click Codecs to add one.</p>
 <dialog id="phonebook" aria-labelledby="bookTitle">
@@ -83,8 +85,13 @@
     <label>Location<input name="f_location"></label>
     <label>Contact<input name="f_contact"></label>
     <label class="wide">Notes<input name="f_notes"></label>
-    <div class="row"><button id="save">Save and add</button><button type="button" id="cancel" hidden>Cancel</button><span id="bookError" class="error" role="alert"></span></div>
+    <div class="row"><button id="save">Save and add</button><button type="button" id="test">Test connection</button><button type="button" id="cancel" hidden>Cancel</button><span id="bookError" class="error" role="alert"></span></div>
   </form>
+</dialog>
+<dialog id="about" aria-labelledby="aboutTitle">
+  <header><h2 id="aboutTitle">Tieline Commander</h2><button type="button" id="closeAbout">Close</button></header>
+  <p>Version <span id="version"></span></p>
+  <p>Controls Tieline Commander G3 TLR300B codecs. Unofficial: not made or endorsed by Tieline.</p>
 </dialog>
 <script src="app.js"></script>
 </body>

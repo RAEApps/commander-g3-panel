@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +16,8 @@ import (
 	"tieline-commander/codec"
 	"tieline-commander/rptp"
 )
+
+const version = "2026.12.0"
 
 // App is the Wails backend. Codecs are identified by their IP address.
 type App struct {
@@ -126,6 +130,10 @@ func (a *App) Connect(address string) error {
 	wg.Go(func() { client.Run(ctx) })
 	wg.Go(func() { a.publish(ctx, address, client) })
 	a.sessions[address] = &session{client, func() {
+		if client.Holding() {
+			client.SetControl(false)
+			time.Sleep(400 * time.Millisecond) // let the releases go out
+		}
 		cancel()
 		wg.Wait()
 	}}
@@ -188,3 +196,64 @@ func (a *App) Press(address, key string) error {
 	}
 	return c.Press(key)
 }
+
+// Hold presses a front-panel button on a codec until Release.
+func (a *App) Hold(address, key string) error {
+	c, err := a.client(address)
+	if err != nil {
+		return err
+	}
+	return c.Hold(key)
+}
+
+// Release releases a button held on a codec.
+func (a *App) Release(address, key string) error {
+	c, err := a.client(address)
+	if err != nil {
+		return err
+	}
+	c.Release(key)
+	return nil
+}
+
+// SetKnob moves a codec's headphone "volume" or "balance" knob.
+func (a *App) SetKnob(address, knob string, value int) error {
+	c, err := a.client(address)
+	if err != nil {
+		return err
+	}
+	return c.SetKnob(knob, value)
+}
+
+// Test connects briefly to a codec and returns its model.
+func (a *App) Test(address string) (string, error) {
+	ip, err := netip.ParseAddr(strings.TrimSpace(address))
+	if err != nil {
+		return "", errBadAddress
+	}
+	a.mu.Lock()
+	open := a.sessions[ip.String()] != nil
+	a.mu.Unlock()
+	if open {
+		return "", errors.New("that codec is already connected in this window")
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 7*time.Second)
+	client := codec.New(net.JoinHostPort(ip.String(), rptp.DefaultPort))
+	var wg sync.WaitGroup
+	wg.Go(func() { client.Run(ctx) })
+	defer wg.Wait()
+	defer cancel()
+	for ctx.Err() == nil {
+		switch s, _ := client.Changed(); {
+		case s.DeviceID != "":
+			return s.DeviceID, nil
+		case s.Status == codec.Retrying:
+			return "", errors.New(s.Error)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return "", errors.New("no answer")
+}
+
+// Version returns the app's version.
+func (a *App) Version() string { return version }

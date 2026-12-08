@@ -67,7 +67,9 @@ function codecPanel(address) {
     control = controlBox.checked = on;
     root.classList.toggle('control', on);
     unit.querySelectorAll('button').forEach(b => { b.disabled = !on; });
-    if (!on && armed && root.contains(armed)) disarm();
+    if (on) return;
+    holds.forEach(h => h.reset()); // the backend releases them
+    if (armed && root.contains(armed)) disarm();
   }
 
   function setStatus(s, err) {
@@ -97,19 +99,71 @@ function codecPanel(address) {
   }
 
   async function disconnect() {
+    if (!active) return;
     setActive(false);
     go.disabled = true;
     try { await App.Disconnect(address); } finally { go.disabled = false; }
   }
 
-  async function press(key, b) {
-    if (!control || (key === 'hangup' && !confirmed(b))) return;
-    try {
-      await App.Press(address, key);
-    } catch (err) {
-      notify(String(err));
-    }
+  // Commands go one at a time, so they reach the codec in order.
+  let queue = Promise.resolve();
+  function send(call) {
+    queue = queue.then(call).catch(err => notify(String(err)));
+    return queue;
   }
+
+  function press(key, b) {
+    if (!control || (key === 'hangup' && !confirmed(b))) return;
+    send(() => App.Press(address, key));
+  }
+
+  // holdButton acts like the real button: down while the mouse is. If it was down
+  // for latchAfter ms it stays down until the next click, as in the original.
+  const holds = [];
+  function holdButton(key, cls, title, latchAfter) {
+    const b = el('button', cls);
+    b.type = 'button';
+    b.disabled = true;
+    b.title = title;
+    b.setAttribute('aria-label', title);
+    b.dataset.key = key;
+    let down = 0, latched = false;
+    const show = () => b.classList.toggle('held', down > 0 || latched);
+    const hold = () => send(() => App.Hold(address, key));
+    const release = () => send(() => App.Release(address, key));
+    function up(latch) {
+      if (!down) return;
+      latched = latch && Date.now() - down >= latchAfter;
+      down = 0;
+      if (!latched) release();
+      show();
+    }
+    b.addEventListener('pointerdown', e => {
+      if (!control || e.button !== 0) return;
+      if (latched) {
+        latched = false;
+        release();
+      } else {
+        b.setPointerCapture(e.pointerId);
+        down = Date.now();
+        hold();
+      }
+      show();
+    });
+    b.addEventListener('pointerup', () => up(true));
+    b.addEventListener('pointercancel', () => up(false));
+    b.addEventListener('lostpointercapture', () => up(false));
+    b.addEventListener('click', e => {
+      if (e.detail !== 0 || !control) return; // the mouse is handled above; this is the keyboard
+      if (latched) release(); else if (latchAfter === 0) hold(); else press(key);
+      latched = latchAfter === 0 && !latched;
+      show();
+    });
+    holds.push({ up: () => up(false), reset: () => { down = 0; latched = false; show(); } });
+    return b;
+  }
+  const onBlur = () => holds.forEach(h => h.up());
+  window.addEventListener('blur', onBlur);
 
   controlBox.addEventListener('change', async () => {
     const on = controlBox.checked;
@@ -137,12 +191,7 @@ function codecPanel(address) {
     b.addEventListener('click', () => press(key, b));
     return b;
   }
-  // light is a button the original had that we only show the state of.
-  function light(x, y, cls, title) {
-    const e = put(el('span', `key ${cls}`), x, y, 3.5, 17.5);
-    e.title = `${title} (display only)`;
-    return e;
-  }
+  const hold = (x, y, key, cls, title, latchAfter = Infinity) => put(holdButton(key, `key ${cls}`, title, latchAfter), x, y, 3.5, 17.5);
   const text = (t, x, y) => put(el('span', 'text', t), x, y);
 
   put(el('div', 'plate'), .6, 2, 7.3, 96);
@@ -156,7 +205,7 @@ function codecPanel(address) {
   text('VOLUME', 4.2, 71);
   text('INPUT / OUTPUT CONTROL', 22, 7);
   text('PPM\nSELECT', 10.4, 73);
-  text('Inputs\non', 32.3, 89).style.color = '#fff';
+  text('Press\nto set\nlevels', 32.3, 89).style.color = '#fff';
   text('HOTKEYS', 60.4, 10);
   text('MENU SELECTOR', 69.1, 80);
   const brand = text('COMMANDER ', 46, 10);
@@ -173,11 +222,11 @@ function codecPanel(address) {
     const segs = Array.from({ length: 10 }, (_, j) => bar.appendChild(el('b', j > 8 ? 'r' : j > 4 ? 'y' : '')));
     return { segs, label };
   });
-  const talkback = light(2.45, 12.75, 'yellow', 'Talkback');
-  light(8.72, 80.6, 'black', 'PPM select');
+  const talkback = hold(2.45, 12.75, 'talkback', 'yellow', 'Talkback (hold to talk)');
+  hold(8.72, 80.6, 'ppm', 'black', 'PPM select (click on, click off)', 0);
   const lights = {
-    on: four.map(i => light(13.67 + 4.4 * i, 80.6, '', `Input ${i + 1} on`)),
-    hotkeys: four.map(i => { text(`H${i + 1}`, 63.4, 24.5 + 19.6 * i); return light(58.72, 15.7 + 19.6 * i, '', `Hotkey ${i + 1}`); }),
+    on: four.map(i => hold(13.67 + 4.4 * i, 80.6, `input${i + 1}`, '', `Input ${i + 1} (click for on/off, hold to set its level)`, 2000)),
+    hotkeys: four.map(i => { text(`H${i + 1}`, 63.4, 24.5 + 19.6 * i); return hold(58.72, 15.7 + 19.6 * i, `hot${i + 1}`, '', `Hotkey ${i + 1}`); }),
     softkeys: four.map(i => {
       const x = 35.9 + 5.07 * i;
       text(`${i + 1}`, x + 1.75, 77.6);
@@ -186,12 +235,64 @@ function codecPanel(address) {
       return b;
     }),
   };
+  // knobControl lets a headphone knob be dragged, scrolled or moved with the arrow
+  // keys, always from where the codec says it is.
+  const settings = {};
+  function knobControl(key, knob) {
+    let wanted = null, sending = false, from = null;
+    const now = () => settings[key] ?? -1;
+    const usable = () => control && now() >= 0;
+    async function set(v) {
+      wanted = Math.max(0, Math.min(255, Math.round(v)));
+      showKnob(key, wanted);
+      if (sending) return;
+      sending = true;
+      while (wanted !== null) {
+        const next = wanted;
+        wanted = null;
+        await send(() => App.SetKnob(address, key, next));
+        await new Promise(r => setTimeout(r, 120)); // don't flood the codec
+      }
+      sending = false;
+    }
+    knob.addEventListener('pointerdown', e => {
+      if (!usable() || e.button !== 0) return;
+      knob.setPointerCapture(e.pointerId);
+      from = { y: e.clientY, v: now() };
+    });
+    knob.addEventListener('pointermove', e => { if (from && usable()) set(from.v + (from.y - e.clientY)); });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) knob.addEventListener(ev, () => { from = null; });
+    knob.addEventListener('wheel', e => {
+      if (!usable() || !e.deltaY || Date.now() - lastScroll < 500) return;
+      e.preventDefault();
+      set(now() - Math.sign(e.deltaY) * 4);
+    }, { passive: false });
+    knob.addEventListener('keydown', e => {
+      const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
+      if (!by || !usable()) return;
+      e.preventDefault();
+      set(now() + by * 4);
+    });
+    knob.busy = () => from !== null || sending;
+  }
+  function showKnob(key, v) {
+    settings[key] = v;
+    dials[key].classList.toggle('unknown', v < 0);
+    dials[key].setAttribute('aria-valuenow', Math.max(v, 0));
+    dials[key].firstChild.style.transform = `rotate(${v / 255 * 270 - 135}deg)`;
+  }
   const dials = { balance: 42.4, volume: 77.71 };
   for (const key in dials) {
     const y = dials[key];
     dials[key] = put(el('div', 'knob unknown'), 2.45, y, 3.5, 17.5);
     dials[key].append(el('i'));
-    dials[key].title = `Headphone ${key} (display only)`;
+    dials[key].title = `Headphone ${key}: drag up or down`;
+    dials[key].tabIndex = 0;
+    dials[key].setAttribute('role', 'slider');
+    dials[key].setAttribute('aria-label', `Headphone ${key}`);
+    dials[key].setAttribute('aria-valuemin', 0);
+    dials[key].setAttribute('aria-valuemax', 255);
+    knobControl(key, dials[key]);
   }
 
   // The menu selector: click its arrows or roll the mouse wheel over it.
@@ -261,11 +362,7 @@ function codecPanel(address) {
     });
     talkback.classList.toggle('lit', p.cue[0]);
     for (const key in lights) lights[key].forEach((e, i) => e.classList.toggle('lit', p[key][i]));
-    for (const key in dials) {
-      const v = p[key][0];
-      dials[key].classList.toggle('unknown', v < 0);
-      dials[key].firstChild.style.transform = `rotate(${v / 255 * 270 - 135}deg)`;
-    }
+    for (const key in dials) if (!dials[key].busy() || p[key][0] < 0) showKnob(key, p[key][0]);
     for (const key in knobs) knobs[key].forEach((e, i) => { e.textContent = p[key][i] < 0 ? '–' : p[key][i]; });
     renderEvents();
   }
@@ -281,7 +378,11 @@ function codecPanel(address) {
   }
 
   setStatus('disconnected');
-  return { root, render, connect, setEntry };
+  const remove = () => {
+    window.removeEventListener('blur', onBlur);
+    root.remove();
+  };
+  return { root, render, connect, disconnect, remove, setEntry };
 }
 
 // The stack of codecs, and the phonebook they're chosen from.
@@ -301,7 +402,7 @@ async function refresh() {
   for (const [address, p] of panels) {
     if (stack.includes(address)) continue;
     if (armed && p.root.contains(armed)) disarm();
-    p.root.remove();
+    p.remove();
     panels.delete(address);
   }
   stack.forEach((address, i) => {
@@ -311,6 +412,7 @@ async function refresh() {
     p.setEntry(entries.get(address));
   });
   $('empty').hidden = stack.length > 0;
+  $('connectAll').hidden = $('disconnectAll').hidden = stack.length < 2;
 
   disarm();
   $('entries').replaceChildren(...[...entries.values()].map(e => {
@@ -373,6 +475,25 @@ $('entry').addEventListener('submit', async ev => {
 });
 $('cancel').addEventListener('click', () => editEntry());
 $('openBook').addEventListener('click', () => { editEntry(); $('phonebook').showModal(); });
+$('test').addEventListener('click', async () => {
+  const address = $('entry').elements.f_address.value;
+  $('test').disabled = true;
+  $('bookError').textContent = 'Testing…';
+  try {
+    $('bookError').textContent = `Found a ${await App.Test(address)}.`;
+  } catch (err) {
+    $('bookError').textContent = String(err);
+  } finally {
+    $('test').disabled = false;
+  }
+});
+$('connectAll').addEventListener('click', () => panels.forEach(p => p.connect()));
+$('disconnectAll').addEventListener('click', () => panels.forEach(p => p.disconnect()));
+$('openAbout').addEventListener('click', async () => {
+  $('version').textContent = await App.Version();
+  $('about').showModal();
+});
+$('closeAbout').addEventListener('click', () => $('about').close());
 $('closeBook').addEventListener('click', () => $('phonebook').close());
 
 window.runtime.EventsOn('state', (address, s) => panels.get(address)?.render(s));
