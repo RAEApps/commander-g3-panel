@@ -1,0 +1,11 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Tieline Commander",
+  "outputfilename": "tieline-commander",
+  "info": {
+    "companyName": "RAEApps",
+    "productName": "Tieline Commander",
+    "productVersion": "0.1.0",
+    "comments": "Tieline Commander G3 codec monitor"
+  }
+}

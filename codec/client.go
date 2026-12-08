@@ -1,0 +1,249 @@
+// Package codec monitors a Tieline G3 codec's front panel. It is read-only: the
+// only messages it originates are those listed below, plus acknowledgements.
+package codec
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"slices"
+	"sync"
+	"time"
+
+	"tieline-commander/rptp"
+)
+
+var (
+	reqDeviceID = []byte{rptp.OpGet | rptp.CmdDeviceID}
+	reqVersion  = []byte{rptp.OpGet | rptp.CmdProtocolVersion}
+	reqHello    = []byte{rptp.OpExec | rptp.CmdDML, 0, 0, 0}
+)
+
+const (
+	helloInterval = 2 * time.Second
+	ackTimeout    = 2 * time.Second
+	maxTries      = 3
+	maxEvents     = 100
+)
+
+// Status is the connection state.
+type Status string
+
+const (
+	Disconnected Status = "disconnected"
+	Connecting   Status = "connecting"
+	Connected    Status = "connected"
+	Retrying     Status = "retrying"
+)
+
+// Event is a codec message that isn't part of the normal panel display.
+type Event struct {
+	Time string `json:"time"`
+	Text string `json:"text"`
+}
+
+// Snapshot is everything the UI shows.
+type Snapshot struct {
+	Status   Status  `json:"status"`
+	Error    string  `json:"error"`
+	DeviceID string  `json:"deviceId"`
+	Version  int     `json:"version"`
+	Panel    Panel   `json:"panel"`
+	Events   []Event `json:"events"`
+}
+
+// Client monitors one codec.
+type Client struct {
+	addr       string // host:port
+	retryDelay time.Duration
+
+	mu    sync.Mutex
+	snap  Snapshot
+	dirty bool
+}
+
+// New returns a client for the codec at addr (host:port).
+func New(addr string) *Client {
+	return &Client{addr: addr, retryDelay: 5 * time.Second,
+		snap: Snapshot{Status: Disconnected, Panel: newPanel()}}
+}
+
+func (c *Client) update(f func(*Snapshot)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f(&c.snap)
+	c.dirty = true
+}
+
+// Changed returns the current state, and whether it changed since the last call.
+func (c *Client) Changed() (Snapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	d := c.dirty
+	c.dirty = false
+	s := c.snap
+	s.Events = slices.Clone(s.Events)
+	return s, d
+}
+
+// Run monitors the codec, reconnecting after failures, until ctx is cancelled.
+func (c *Client) Run(ctx context.Context) {
+	defer c.update(func(s *Snapshot) { s.Status = Disconnected })
+	c.update(func(s *Snapshot) { s.Status = Connecting })
+	for {
+		err := c.session(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		c.update(func(s *Snapshot) {
+			s.Status, s.Error = Retrying, err.Error()
+			s.addEvent("connection: " + err.Error())
+		})
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(c.retryDelay):
+		}
+	}
+}
+
+func (c *Client) session(parent context.Context) error {
+	d := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := d.DialContext(parent, "tcp", c.addr)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer func() {
+		if stop() {
+			conn.Close()
+		}
+	}()
+
+	c.update(func(s *Snapshot) {
+		s.Panel = newPanel() // never show a previous session's panel as live
+		s.DeviceID, s.Version = "", 0
+	})
+
+	msgs := make(chan rptp.Message)
+	readErr := make(chan error, 1)
+	go func() {
+		for {
+			m, err := rptp.Read(conn)
+			if err != nil {
+				readErr <- err
+				return
+			}
+			select {
+			case msgs <- m:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	send := func(m rptp.Message) error {
+		conn.SetWriteDeadline(time.Now().Add(ackTimeout))
+		return rptp.Write(conn, m)
+	}
+
+	// The protocol allows one unacknowledged message at a time.
+	queue := [][]byte{reqDeviceID, reqVersion, reqHello}
+	frame, nextFrame := rptp.SyncFrame, byte(0)
+	var tries int
+	var sentAt, lastHello time.Time
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-readErr:
+			return fmt.Errorf("connection lost: %w", err)
+		case m := <-msgs:
+			switch m.Type {
+			case rptp.DataR, rptp.DataU:
+				if m.Type == rptp.DataR {
+					if err := send(rptp.Message{Type: rptp.Ack, Frame: m.Frame, Channel: m.Channel}); err != nil {
+						return err
+					}
+				}
+				c.handle(m)
+			case rptp.Ack, rptp.AckD, rptp.Nack:
+				if tries == 0 || m.Frame != frame || m.Channel != rptp.LocalChannel {
+					continue
+				}
+				if err := c.handleReply(queue[0], m); err != nil {
+					return err
+				}
+				queue, tries = queue[1:], 0
+				frame, nextFrame = nextFrame, (nextFrame+1)%15
+			}
+		case <-ticker.C:
+			if len(queue) == 0 {
+				if time.Since(lastHello) < helloInterval {
+					continue
+				}
+				queue = append(queue, reqHello)
+			}
+			if tries > 0 && time.Since(sentAt) < ackTimeout {
+				continue
+			}
+			if tries == maxTries {
+				return errors.New("codec stopped responding")
+			}
+			if err := send(rptp.Message{Type: rptp.DataR, Frame: frame, Channel: rptp.LocalChannel, Payload: queue[0]}); err != nil {
+				return err
+			}
+			tries++
+			sentAt = time.Now()
+			if &queue[0][0] == &reqHello[0] {
+				lastHello = sentAt
+			}
+		}
+	}
+}
+
+func (c *Client) handleReply(req []byte, m rptp.Message) error {
+	if m.Type == rptp.Nack {
+		return fmt.Errorf("codec rejected request % x", req)
+	}
+	c.update(func(s *Snapshot) {
+		switch req[0] {
+		case reqDeviceID[0]:
+			s.DeviceID = string(m.Payload)
+		case reqVersion[0]:
+			if len(m.Payload) > 0 {
+				s.Version = int(m.Payload[0])
+			}
+		case reqHello[0]:
+			s.Status, s.Error = Connected, ""
+		}
+	})
+	return nil
+}
+
+func (c *Client) handle(m rptp.Message) {
+	if len(m.Payload) == 0 || m.Payload[0]&0x3F == rptp.CmdHeartbeat {
+		return
+	}
+	c.update(func(s *Snapshot) {
+		if d, ok := dmlData(m); ok {
+			if d[0] == 10 || s.Panel.apply(d) { // 10: codec asks for our knob positions; never answered
+				return
+			}
+		}
+		s.addEvent(fmt.Sprintf("command %d: % x", m.Payload[0]&0x3F, m.Payload[1:]))
+	})
+}
+
+func (s *Snapshot) addEvent(text string) {
+	s.Events = append(s.Events, Event{time.Now().Format("15:04:05.000"), text})
+	if n := len(s.Events) - maxEvents; n > 0 {
+		s.Events = slices.Delete(s.Events, 0, n)
+	}
+}

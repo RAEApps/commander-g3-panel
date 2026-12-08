@@ -1,0 +1,10 @@
+build/
+frontend/wailsjs/
+*.exe
+*.log
+.env
+*.wav
+*.mp3
+*.iq
+*.db
+*.sqlite

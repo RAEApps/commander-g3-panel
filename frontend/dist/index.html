@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tieline Commander</title>
+<style>
+  :root { --bg:#16191d; --card:#20252b; --line:#343b44; --text:#e6e9ec; --dim:#97a1ac; --green:#3ecf6b; --amber:#f0b429; --red:#ef5350; }
+  * { box-sizing:border-box; }
+  body { margin:0; height:100vh; padding:16px; display:flex; flex-direction:column; gap:14px; background:var(--bg); color:var(--text); font:14px "Segoe UI",sans-serif; }
+  form { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  input, button { font:inherit; padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:var(--card); color:var(--text); }
+  input { width:160px; } input:disabled { color:var(--dim); }
+  button { cursor:pointer; background:#2f6fdb; border-color:#2f6fdb; }
+  #status { display:flex; align-items:center; gap:8px; } #status i { width:11px; height:11px; border-radius:50%; background:#59636e; }
+  #status.connected i { background:var(--green); } #status.connecting i, #status.retrying i { background:var(--amber); }
+  #device { margin-left:auto; color:var(--dim); }
+  #error { color:var(--amber); min-height:1.3em; margin:-6px 0; }
+  #panel { display:flex; flex-direction:column; gap:14px; transition:opacity .2s; } #panel.stale { opacity:.35; }
+  .row { display:flex; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px; }
+  .grow { flex:1; }
+  h2 { margin:0 0 10px; font-size:12px; font-weight:600; color:var(--dim); }
+  #lcd { margin:0; padding:14px 18px; border-radius:6px; background:#0c2a4d; color:#d9ecff; font:24px/1.35 Consolas,monospace; white-space:pre; min-height:calc(4*1.35em + 28px); min-width:calc(20ch + 36px); }
+  #meters { display:flex; gap:18px; justify-content:space-around; }
+  .meter { text-align:center; white-space:pre-line; } .bar { display:flex; flex-direction:column-reverse; gap:3px; margin-bottom:6px; }
+  .bar b { width:30px; height:10px; border-radius:2px; background:#2d343c; }
+  .bar b.lit { background:var(--green); }
+  .leds { display:grid; grid-template-columns:auto repeat(4,1fr); gap:8px 12px; align-items:center; justify-items:center; } .leds span:nth-child(5n+1) { justify-self:start; color:var(--dim); }
+  .led { width:14px; height:14px; border-radius:50%; background:#2d343c; } .led.lit { background:var(--green); box-shadow:0 0 8px var(--green); }
+  #knobs { display:grid; grid-template-columns:1fr auto; gap:4px 18px; }
+  #knobs span:nth-child(even) { text-align:right; font-variant-numeric:tabular-nums; }
+  #log { flex:1; min-height:80px; display:flex; flex-direction:column; }
+  #events { flex:1; overflow:auto; margin:0; font:12px/1.5 Consolas,monospace; color:var(--dim); white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<form id="form">
+  <label for="addr">Codec IP</label><input id="addr" spellcheck="false" placeholder="192.168.0.51">
+  <button id="go">Connect</button>
+  <span id="status"><i></i><span id="statusText">Disconnected</span></span>
+  <span id="device"></span>
+</form>
+<div id="error" role="alert"></div>
+<div id="panel" class="stale">
+  <div class="row">
+    <div class="card"><h2>Screen</h2><pre id="lcd"></pre></div>
+    <div class="card grow"><h2>Meters</h2><div id="meters"></div></div>
+  </div>
+  <div class="row">
+    <div class="card grow"><h2>Lights</h2><div class="leds" id="leds"></div></div>
+    <div class="card grow"><h2>Knobs (0-255)</h2><div id="knobs"></div></div>
+  </div>
+</div>
+<div class="card" id="log"><h2>Other codec messages</h2><pre id="events"></pre></div>
+<script src="app.js"></script>
+</body>
+</html>
