@@ -1,7 +1,6 @@
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 const LABELS = { disconnected: 'Disconnected', connecting: 'Connecting…', connected: 'Connected', retrying: 'Connection lost, retrying…' };
-const LIGHTS = [['Input on', 'on'], ['Cue', 'cue'], ['Hotkeys', 'hotkeys'], ['Softkeys', 'softkeys']];
 let active = false;
 
 // A notice stays up for a few seconds, through display refreshes.
@@ -26,7 +25,7 @@ function setControl(on) {
   control = on;
   $('control').checked = on;
   document.body.classList.toggle('control', on);
-  document.querySelectorAll('#softkeys button, #wheel button, #keypad button').forEach(b => { b.disabled = !on; });
+  document.querySelectorAll('#unit button').forEach(b => { b.disabled = !on; });
   if (!on) {
     disarm();
     document.querySelectorAll('#lines button').forEach(b => { b.disabled = true; });
@@ -99,24 +98,117 @@ function renderLines(lines) {
   });
 }
 
-function addKeys(id, keys) {
-  for (const [key, text] of keys) {
-    const b = el('button', key === 'hangup' ? 'hang' : '', text);
-    b.type = 'button';
-    b.disabled = true;
-    b.dataset.key = key;
-    b.addEventListener('click', () => press(key, b));
-    $(id).append(b);
-  }
+// The rack unit, laid out as in the original program. x, y, w and h are percentages.
+function put(e, x, y, w, h) {
+  Object.assign(e.style, { left: `${x}%`, top: `${y}%` });
+  if (w) Object.assign(e.style, { width: `${w}%`, height: `${h}%` });
+  $('unit').append(e);
+  return e;
 }
-addKeys('softkeys', [1, 2, 3, 4].map(n => [`soft${n}`, `Soft ${n}`]));
-addKeys('wheel', [['wheel-', '◀ Wheel'], ['wheel', 'Push'], ['wheel+', 'Wheel ▶']]);
-addKeys('keypad', [
-  ['1', '1'], ['2', '2'], ['3', '3'], ['answer', 'Answer'], ['hangup', 'Hang up'],
-  ['4', '4'], ['5', '5'], ['6', '6'], ['f1', 'F1'], ['memory', 'Memory'],
-  ['7', '7'], ['8', '8'], ['9', '9'], ['f2', 'F2'], ['store', 'Store'],
-  ['*', '*'], ['0', '0'], ['#', '#'], ['clear', 'Clear'], ['enter', 'Enter/Dial'],
-]);
+function keyButton(key, cls, text) {
+  const b = el('button', cls, text);
+  b.type = 'button';
+  b.disabled = true;
+  b.dataset.key = key;
+  b.addEventListener('click', () => press(key, b));
+  return b;
+}
+// light is a button the original had that we only show the state of.
+function light(x, y, cls, title) {
+  const e = put(el('span', `key ${cls}`), x, y, 3.5, 17.5);
+  e.title = `${title} (display only)`;
+  return e;
+}
+const text = (t, x, y) => put(el('span', 'text', t), x, y);
+
+put(el('div', 'plate'), .6, 2, 7.3, 96);
+put(el('div', 'disc'), 75, -32, 36, 180);
+put(el('div', 'bezel'), 12.8, 11.5, 18.1, 27);
+put(el('div', 'bezel'), 34, 18.5, 22.8, 56);
+put(el('div', 'shelf'), 12.5, 79.5, 21.6, 20);
+text('TALKBACK', 4.2, 8);
+text('HEADPHONE', 4.2, 36);
+text('SEND   RTRN', 4.2, 63);
+text('VOLUME', 4.2, 71);
+text('INPUT / OUTPUT CONTROL', 22, 7);
+text('PPM\nSELECT', 10.4, 73);
+text('Inputs\non', 32.3, 89).style.color = '#fff';
+text('HOTKEYS', 60.4, 10);
+text('MENU SELECTOR', 69.1, 80);
+const brand = text('COMMANDER ', 46, 10);
+brand.classList.add('brand');
+brand.append(el('b', '', 'G3'));
+const device = text('', 69.1, 12);
+
+const lcd = put(el('pre'), 35.15, 25.37, 20.49, 45.15);
+lcd.id = 'lcd';
+const four = [0, 1, 2, 3];
+const meters = four.map(i => {
+  const label = put(el('div', 'glass'), 13.95 + 4.35 * i, 15.4, 2.9, 19.5);
+  const bar = put(el('div', 'bar'), 14.38 + 4.4 * i, 39.77, 1.78, 39);
+  const segs = Array.from({ length: 10 }, (_, j) => bar.appendChild(el('b', j > 8 ? 'r' : j > 4 ? 'y' : '')));
+  return { segs, label };
+});
+const talkback = light(2.45, 12.75, 'yellow', 'Talkback');
+light(8.72, 80.6, 'black', 'PPM select');
+const lights = {
+  on: four.map(i => light(13.67 + 4.4 * i, 80.6, '', `Input ${i + 1} on`)),
+  hotkeys: four.map(i => { text(`H${i + 1}`, 63.4, 24.5 + 19.6 * i); return light(58.72, 15.7 + 19.6 * i, '', `Hotkey ${i + 1}`); }),
+  softkeys: four.map(i => {
+    const x = 35.9 + 5.07 * i;
+    text(`${i + 1}`, x + 1.75, 77.6);
+    const b = put(keyButton(`soft${i + 1}`, 'key'), x, 80.6, 3.5, 17.5);
+    b.setAttribute('aria-label', `Softkey ${i + 1}`);
+    return b;
+  }),
+};
+const dials = { balance: 42.4, volume: 77.71 };
+for (const key in dials) {
+  const y = dials[key];
+  dials[key] = put(el('div', 'knob unknown'), 2.45, y, 3.5, 17.5);
+  dials[key].append(el('i'));
+  dials[key].title = `Headphone ${key} (display only)`;
+}
+
+// The menu selector: click its arrows or roll the mouse wheel over it.
+const dial = put(el('div'), 65.28, 30.07, 7.65, 38.25);
+dial.id = 'dial';
+const dot = dial.appendChild(el('div', 'dot'));
+let turned = 0, lastTurn = 0;
+function turn(by) {
+  turned += by;
+  dot.style.transform = `rotate(${turned * 18}deg)`;
+}
+for (const [key, t, left, name, by] of [['wheel-', '◀', '0', 'Turn selector left', -1], ['wheel+', '▶', '77%', 'Turn selector right', 1]]) {
+  const b = keyButton(key, '', t);
+  Object.assign(b.style, { left, top: '25%', width: '23%', height: '50%' });
+  b.setAttribute('aria-label', name);
+  b.title = name;
+  b.addEventListener('click', () => turn(by));
+  dial.append(b);
+}
+dial.append(keyButton('wheel', 'select', 'Select'));
+dial.addEventListener('wheel', e => {
+  e.preventDefault();
+  // The codec takes one command at a time, so ignore notches that come too fast.
+  if (!control || !e.deltaY || Date.now() - lastTurn < 250) return;
+  lastTurn = Date.now();
+  const up = e.deltaY > 0;
+  turn(up ? 1 : -1);
+  press(up ? 'wheel+' : 'wheel-');
+}, { passive: false });
+
+[
+  ['enter', 'ENTER DIAL', 'clear', 'CLEAR', '1', '2', '3'],
+  ['answer', 'ANSWER', 'hangup', 'HANG UP', '4', '5', '6'],
+  ['f1', 'F1', 'memory', 'MEMORY', '7', '8', '9'],
+  ['f2', 'F2', 'store', 'STORE', '*', '0', '#'],
+].forEach(([k1, t1, k2, t2, ...digits], i) => {
+  const y = 15.6 + 17.02 * i;
+  put(keyButton(k1, 'pad', t1), 79.1, y, 5, 15.6);
+  put(keyButton(k2, 'pad', t2), 85.1, y, 5, 15.6);
+  digits.forEach((d, j) => put(keyButton(d, 'pad', d), 91.1 + 2.9 * j, y, 2.2, 15.6));
+});
 
 $('control').addEventListener('change', async e => {
   const on = e.target.checked;
@@ -135,22 +227,8 @@ function setActive(on) {
   $('addr').disabled = on;
 }
 
-// Build the fixed parts once.
-const meters = [0, 1, 2, 3].map(() => {
-  const m = el('div', 'meter'), bar = el('div', 'bar'), label = el('div');
-  const segs = Array.from({ length: 10 }, () => bar.appendChild(el('b')));
-  m.append(bar, label);
-  $('meters').append(m);
-  return { segs, label };
-});
-$('leds').append(el('span'), ...['1', '2', '3', '4'].map(n => el('span', '', n)));
-const leds = LIGHTS.map(([name]) => {
-  const row = [0, 1, 2, 3].map(() => el('i', 'led'));
-  $('leds').append(el('span', '', name), ...row);
-  return row;
-});
 const knobs = {};
-for (const [key, name, n] of [['inputs', 'Input', 4], ['volume', 'Headphone volume', 2], ['balance', 'Headphone balance', 2]]) {
+for (const [key, name, n] of [['inputs', 'Input level', 4], ['volume', 'Headphone volume', 2], ['balance', 'Headphone balance', 2]]) {
   knobs[key] = Array.from({ length: n }, (_, i) => {
     const v = el('span', '', '–');
     $('knobs').append(el('span', '', `${name} ${i + 1}`), v);
@@ -162,15 +240,22 @@ function render(s) {
   if (!active) return; // late event after Disconnect
   setStatus(s.status, s.error);
   if (s.control !== control) setControl(s.control);
-  $('device').textContent = s.deviceId ? `${s.deviceId} · protocol ${s.version}` : '';
+  device.textContent = s.deviceId;
+  device.title = `Protocol ${s.version}`;
   renderLines(s.lines || []);
   const p = s.panel;
-  $('lcd').textContent = p.lcd.join('\n');
+  lcd.textContent = p.lcd.join('\n');
   p.meters.forEach((m, i) => {
     meters[i].segs.forEach((b, j) => b.classList.toggle('lit', j < m.segments));
     meters[i].label.textContent = m.label.join('\n').trim() || `${i + 1}`;
   });
-  LIGHTS.forEach(([, key], r) => leds[r].forEach((e, i) => e.classList.toggle('lit', p[key][i])));
+  talkback.classList.toggle('lit', p.cue[0]);
+  for (const key in lights) lights[key].forEach((e, i) => e.classList.toggle('lit', p[key][i]));
+  for (const key in dials) {
+    const v = p[key][0];
+    dials[key].classList.toggle('unknown', v < 0);
+    dials[key].firstChild.style.transform = `rotate(${v / 255 * 270 - 135}deg)`;
+  }
   for (const key in knobs) knobs[key].forEach((e, i) => { e.textContent = p[key][i] < 0 ? '–' : p[key][i]; });
   $('events').textContent = (s.events || []).map(e => `${e.time}  ${e.text}`).reverse().join('\n');
 }
