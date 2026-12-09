@@ -1,5 +1,7 @@
 # Commander G3 Panel
 
+![Commander G3 Panel with three codecs connected](docs/screenshot.webp)
+
 A Windows app for monitoring and controlling Tieline Commander G3 rack codecs over IP. It shows
 the codec's front panel, and its keypad and menu selector work the menus and make and answer calls.
 
