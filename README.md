@@ -10,6 +10,9 @@ Unofficial: not made or endorsed by Tieline. Tested only on a TLR300B.
 Download the latest version from [Releases](https://github.com/RAEApps/commander-g3-panel/releases).
 Windows warns about it on first run because it isn't signed.
 
+Ask questions and suggest ideas in [Discussions](https://github.com/RAEApps/commander-g3-panel/discussions);
+report bugs in [Issues](https://github.com/RAEApps/commander-g3-panel/issues).
+
 **The codec's control port (TCP and UDP 5550) has no login that we have found.** Keep it off the public
 internet. The codec accepts one controller at a time over TCP.
 
