@@ -31,3 +31,7 @@ The codec list is saved in `%AppData%\TielineCommander\phonebook.json`.
 Imported codecs don't connect until you tell them to. (**Import** in **Codecs** just adds codecs to the list.)
 
 Daily logs, including the keys pressed, are kept in `logs` beside it for 90 days, up to 20 MB a day.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
