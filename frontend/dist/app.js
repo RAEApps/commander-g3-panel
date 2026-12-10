@@ -51,6 +51,7 @@ function codecPanel(address) {
   const calls = el('span', 'calls');
   bar.append(name, calls, place, status, go, controlLabel, error, hide);
   wrap.append(unit);
+  wrap.tabIndex = -1; // so that clicking the panel lets you type on its keypad
   detail.append(knobList, events);
   details.append(el('summary', '', 'Levels and codec messages'), detail);
   root.append(bar, wrap, details);
@@ -184,6 +185,17 @@ function codecPanel(address) {
     }));
     return b;
   }
+  // Typing presses the keypad of the panel last clicked.
+  wrap.addEventListener('keydown', e => {
+    const key = padKey(e);
+    if (!key || !control) return;
+    e.preventDefault();
+    press(key);
+    const b = unit.querySelector(`button[data-key="${key}"]`);
+    b.classList.add('typed');
+    setTimeout(() => b.classList.remove('typed'), 150);
+  });
+
   const onBlur = () => holds.forEach(h => h.up());
   window.addEventListener('blur', onBlur);
 
