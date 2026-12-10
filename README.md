@@ -26,10 +26,14 @@ Needs Go 1.26 and [Wails](https://wails.io) 2.11.
 The app is written to `build/bin/commander-g3-panel.exe`. Add codecs from **Codecs**; each gets
 its own panel in the window. They connect in monitor mode; tick **Enable control** to operate one.
 Codecs left connected when the app closes reconnect, in monitor mode, when it next starts.
+With control on, click a codec's panel to type on its keypad: digits, `*` and `#`, Enter for **ENTER DIAL**,
+and Backspace or Delete for **CLEAR**.
 Incoming, dropped, failed and poor-quality calls show in a banner, and sound through this PC's speakers unless **Alert sounds** is off.
+If the window isn't in front, its taskbar button flashes until it is.
 Dropped and failed calls show the codec's reason, such as "Remote Disconnected" or "Network error", when it gives one.
 A call is poor after 10 seconds under 70% in either direction (30% on phone lines). The app reads this
 from the codec's screen, so it can't tell while the codec's menus are open.
+Under each codec, **Levels, calls and codec messages** lists its last 50 calls since connecting, with their bitrates and how they ended.
 Codecs connect over TCP; UDP is available per codec but has only been tested in monitor mode.
 
 The codec list is saved in `%AppData%\TielineCommander\phonebook.json`.

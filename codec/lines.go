@@ -75,6 +75,7 @@ type Line struct {
 	Ringing bool   `json:"ringing"` // has an incoming call
 	Quality string `json:"quality"` // such as "S99 R99"; empty unless known
 	Poor    bool   `json:"poor"`    // has had poor quality for a while
+	Bitrate int    `json:"bitrate"` // of the call that's up, in bits a second; 0 if unknown
 
 	kind, instance byte
 	qualitySeen    time.Time // when Quality was last on the codec's screen
@@ -112,15 +113,20 @@ func (s *Snapshot) setLine(kind, instance, state byte) bool {
 		if name != old && (old != "" || l.Active) {
 			s.addEvent(l.Name + ": " + name)
 		}
-		s.checkFailure(l.Name, [2]byte{kind, instance}, state)
-		s.checkDrop(l.Name, [2]byte{kind, instance}, state)
+		line := [2]byte{kind, instance}
+		s.checkFailure(l.Name, line, state)
+		s.checkDrop(l.Name, line, state)
+		l.Bitrate = 0
+		if c := s.openCall(l.Name); c != nil && s.up[line] {
+			l.Bitrate = c.Bitrate
+		}
 		return true
 	}
 	return false
 }
 
-// checkFailure records a call made here, or elsewhere, ending without connecting.
-// Incoming calls that aren't answered don't count; they rang. Like calls, attempts are
+// checkFailure records a call ending without connecting. It's alerted as failed
+// unless it was incoming (it rang) or Hang Up was pressed here. Like calls, attempts are
 // remembered while the codec can't be reached.
 func (s *Snapshot) checkFailure(name string, line [2]byte, state byte) {
 	if s.trying == nil {
@@ -130,7 +136,6 @@ func (s *Snapshot) checkFailure(name string, line [2]byte, state byte) {
 	case int(state) >= len(stateNames):
 	case state == stateConnected || s.up[line]:
 		delete(s.trying, line)
-		s.lastReason = reason{} // it can't be for a call ending after this
 	case state == stateRinging:
 		s.trying[line] = true
 	case state > stateIdle:
@@ -140,10 +145,20 @@ func (s *Snapshot) checkFailure(name string, line [2]byte, state byte) {
 	default:
 		incoming, ok := s.trying[line]
 		delete(s.trying, line)
-		if ok && !incoming && time.Since(s.hungUp) >= hangUpTime {
-			s.addEvent(name + ": call failed")
-			s.addDrop(name, true)
+		if !ok {
+			return
 		}
+		now, why, outcome := time.Now(), s.takeReason(), "failed"
+		switch {
+		case incoming:
+			outcome = "missed"
+		case time.Since(s.hungUp) < hangUpTime:
+			outcome = "cancelled"
+		default:
+			s.addEvent(name + ": call failed")
+			s.addDrop(name, true, why)
+		}
+		s.addCall(Call{Name: name, Incoming: incoming, Outcome: outcome, Reason: why, start: now, end: now})
 	}
 }
 
@@ -154,6 +169,9 @@ func (s *Snapshot) checkDrop(name string, line [2]byte, state byte) {
 		if s.up == nil {
 			s.up = map[[2]byte]bool{}
 		}
+		if !s.up[line] {
+			s.startCall(name)
+		}
 		s.up[line] = true
 		return
 	}
@@ -161,21 +179,20 @@ func (s *Snapshot) checkDrop(name string, line [2]byte, state byte) {
 		return
 	}
 	delete(s.up, line)
+	why := s.takeReason()
 	if time.Since(s.hungUp) < hangUpTime {
+		s.endCall(name, "hung up here", why)
 		return
 	}
 	s.addEvent(name + ": call dropped")
-	s.addDrop(name, false)
+	s.endCall(name, "dropped", why)
+	s.addDrop(name, false, why)
 }
 
 // addDrop records a dropped or failed call, replacing any earlier one on that line.
-func (s *Snapshot) addDrop(name string, failed bool) {
+func (s *Snapshot) addDrop(name string, failed bool, why string) {
 	now := time.Now()
-	d := Drop{Name: name, Time: now.Format("15:04:05"), Failed: failed, at: now}
-	if now.Sub(s.lastReason.at) < reasonTime {
-		d.Reason = s.lastReason.text
-		s.lastReason = reason{}
-	}
+	d := Drop{Name: name, Time: now.Format("15:04:05"), Failed: failed, Reason: why, at: now}
 	s.Drops = slices.DeleteFunc(s.Drops, func(d Drop) bool { return d.Name == name })
 	s.Drops = append(s.Drops, d)
 }
@@ -188,13 +205,22 @@ func (s *Snapshot) noteEndReason(text string) {
 		return
 	}
 	now := time.Now()
+	used := false
 	for i := len(s.Drops) - 1; i >= 0; i-- {
 		if d := &s.Drops[i]; d.Reason == "" && now.Sub(d.at) < reasonTime {
-			d.Reason = m[1]
-			return
+			d.Reason, used = m[1], true
+			break
 		}
 	}
-	s.lastReason = reason{m[1], now}
+	for i := len(s.Calls) - 1; i >= 0; i-- {
+		if c := &s.Calls[i]; c.Outcome != "" && c.Reason == "" && now.Sub(c.end) < reasonTime {
+			c.Reason, used = m[1], true
+			break
+		}
+	}
+	if !used {
+		s.lastReason = reason{m[1], now}
+	}
 }
 
 // DismissDrops clears the dropped calls.
