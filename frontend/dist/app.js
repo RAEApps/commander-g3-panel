@@ -103,6 +103,7 @@ function codecPanel(address) {
     poorLines = bad;
     quiet = quiet.filter(n => bad.includes(n));
     updateRing();
+    if (more) attention();
     if (more && $('ringSound').checked) tones([[0, 520], [.3, 520]]);
   }
   // Poor calls stay in the banner until they improve or end, or it's clicked.
@@ -118,6 +119,7 @@ function codecPanel(address) {
     const more = all.some(d => !drops.some(x => x.name === d.name && x.time === d.time));
     drops = all;
     updateRing();
+    if (more) attention();
     if (more && $('ringSound').checked) tones([[0, 440], [.3, 330], [.6, 440], [.9, 330]]);
   }
   const dropped = () => drops.map(d => `${d.name} at ${d.time}${d.reason ? `: ${d.reason}` : ''}`);
@@ -398,7 +400,9 @@ const panels = new Map();
 let book = { entries: [], stack: [] };
 
 // Incoming, dropped and poor calls show in a banner, and sound unless that's turned off.
-let audio, starting = false, ringTimer;
+// New ones flash the taskbar button if the window isn't in front.
+let audio, starting = false, ringTimer, wasRinging = false;
+const attention = () => App.Attention().catch(() => {});
 const beep = () => tones([[0, 880], [.25, 660]]);
 function tones(list) {
   audio ||= new AudioContext();
@@ -445,6 +449,8 @@ function updateRing() {
     b.title = 'Dismiss';
     return b;
   }));
+  if (who.length > 0 && !wasRinging) attention();
+  wasRinging = who.length > 0;
   const on = who.length > 0 && $('ringSound').checked;
   if (on && !ringTimer) {
     beep();
