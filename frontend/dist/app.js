@@ -36,6 +36,7 @@ function codecPanel(address) {
   const controlLabel = el('label', 'controlLabel'), controlBox = el('input');
   const wrap = el('div', 'wrap'), unit = el('div', 'unit');
   const details = el('details'), detail = el('div', 'detail'), knobList = el('div', 'knobs'), events = el('pre', 'events');
+  const history = el('pre', 'events history');
   error.setAttribute('role', 'alert');
   controlBox.type = 'checkbox';
   controlLabel.append(controlBox, 'Enable control');
@@ -52,8 +53,8 @@ function codecPanel(address) {
   bar.append(name, calls, place, status, go, controlLabel, error, hide);
   wrap.append(unit);
   wrap.tabIndex = -1; // so that clicking the panel lets you type on its keypad
-  detail.append(knobList, events);
-  details.append(el('summary', '', 'Levels and codec messages'), detail);
+  detail.append(knobList, history, events);
+  details.append(el('summary', '', 'Levels, calls and codec messages'), detail);
   root.append(bar, wrap, details);
 
   let active = false, control = false;
@@ -94,7 +95,7 @@ function codecPanel(address) {
     const key = JSON.stringify(lines);
     if (key === shown) return;
     shown = key;
-    calls.replaceChildren(...lines.map(l => el('span', `call ${l.ringing ? 'ringing' : l.poor ? 'poor' : l.state === 'Connected' ? 'up' : ''}`, `${l.name}: ${l.state}${l.quality && ` · ${l.quality}`}`)));
+    calls.replaceChildren(...lines.map(l => el('span', `call ${l.ringing ? 'ringing' : l.poor ? 'poor' : l.state === 'Connected' ? 'up' : ''}`, `${l.name}: ${l.state}${l.bitrate ? ` · ${l.bitrate / 1000} kbps` : ''}${l.quality && ` · ${l.quality}`}`)));
     // Leave the banner alone when only the readings change, so that it can be clicked.
     const now = JSON.stringify(lines.map(l => [l.name, l.ringing, l.poor]));
     if (now === alerts) return;
@@ -386,7 +387,10 @@ function codecPanel(address) {
     renderEvents();
   }
   function renderEvents() {
-    if (details.open && last) events.textContent = (last.events || []).map(e => `${e.time}  ${e.text}`).reverse().join('\n');
+    if (!details.open || !last) return;
+    events.textContent = (last.events || []).map(e => `${e.time}  ${e.text}`).reverse().join('\n');
+    const calls = (last.calls || []).map(callText).reverse();
+    history.textContent = calls.length ? calls.join('\n') : 'No calls since connecting.';
   }
   details.addEventListener('toggle', renderEvents);
 
@@ -405,6 +409,15 @@ function codecPanel(address) {
     root.remove();
   };
   return { root, render, connect, disconnect, remove, setEntry, inCall, dropped, dropTitle, ringing, poor, dismissPoor, name: () => name.textContent };
+}
+
+// callText describes a call in the history.
+function callText(c) {
+  const parts = [c.start, c.name, c.incoming ? 'in ' : 'out'];
+  if (c.length) parts.push(c.length);
+  if (c.bitrate) parts.push(`${c.bitrate / 1000} kbps`);
+  parts.push((c.outcome || 'up now') + (c.reason ? `: ${c.reason}` : ''));
+  return parts.join('  ');
 }
 
 // The stack of codecs, and the phonebook they're chosen from.
