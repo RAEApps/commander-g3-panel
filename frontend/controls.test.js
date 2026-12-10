@@ -18,7 +18,7 @@ const fire = (e, type, props = {}) => e.dispatchEvent(Object.assign(new Event(ty
 beforeEach(t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1e6 });
   page = new EventTarget();
-  controls = new Function('window', `${source}; return { holdControl, knobControl, wheelControl };`)(page);
+  controls = new Function('window', `${source}; return { holdControl, knobControl, wheelControl, padKey };`)(page);
 });
 
 function button(latchAfter) {
@@ -146,4 +146,17 @@ test('a knob moves from where it is, within range, only when usable', async t =>
   usable = false;
   fire(knob, 'keydown', { key: 'ArrowDown' });
   assert.equal(at, 255);
+});
+
+test('typing works the keypad', () => {
+  const key = props => controls.padKey({ ctrlKey: false, altKey: false, metaKey: false, repeat: false, ...props });
+  for (const k of ['0', '5', '9', '*', '#']) assert.equal(key({ key: k }), k);
+  assert.equal(key({ key: 'Enter' }), 'enter');
+  assert.equal(key({ key: 'Backspace' }), 'clear');
+  assert.equal(key({ key: 'Delete' }), 'clear');
+  for (const k of ['a', ' ', 'Escape', 'ArrowUp', 'F1', '+']) assert.equal(key({ key: k }), null, k);
+  assert.equal(key({ key: '5', ctrlKey: true }), null);
+  assert.equal(key({ key: '5', altKey: true }), null);
+  assert.equal(key({ key: '5', metaKey: true }), null);
+  assert.equal(key({ key: '5', repeat: true }), null, "held keys don't repeat");
 });

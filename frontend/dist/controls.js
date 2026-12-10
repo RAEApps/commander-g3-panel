@@ -115,3 +115,11 @@ function wheelControl(targets, { usable, step }) {
     target.addEventListener('pointerleave', () => { scrolled = notches = 0; });
   }
 }
+
+// padKey returns the keypad key that a key press types, or null. Held keys don't
+// repeat, and shortcuts are left alone.
+function padKey(e) {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return null;
+  if (/^[0-9*#]$/.test(e.key)) return e.key;
+  return { Enter: 'enter', Backspace: 'clear', Delete: 'clear' }[e.key] ?? null;
+}

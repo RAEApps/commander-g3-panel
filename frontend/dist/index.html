@@ -44,7 +44,8 @@
   .unit > * { position:absolute; }
   .unit button { padding:0; border-radius:.3cqw; font:bold .85cqw/1.15 Arial,sans-serif; border:1px solid #444; overflow:hidden; }
   .unit button:disabled { opacity:1; }
-  .unit button:active:enabled { filter:brightness(.8); }
+  .unit button:active:enabled, .unit button.typed { filter:brightness(.8); }
+  .wrap:focus { outline:none; } .codec.control .wrap:focus-within .unit { box-shadow:0 0 0 2px #1a73e8; }
   .text { transform:translate(-50%,-50%); white-space:pre; text-align:center; line-height:1.15; }
   .plate { background:linear-gradient(90deg,#c9cbcd,#dcdedf); border-radius:.6cqw; border:1px solid #a2a4a6; }
   .brand { font:italic 900 1.9cqw Arial,sans-serif; letter-spacing:-.03em; } .brand b { color:#c8151b; }
