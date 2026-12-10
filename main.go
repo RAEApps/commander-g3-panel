@@ -13,12 +13,14 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+const appTitle = "Commander G3 Panel" // the window's, by which Attention finds it
+
 func main() {
 	// Let alerts sound before the user has clicked anything.
 	os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--autoplay-policy=no-user-gesture-required")
 	app := newApp()
 	err := wails.Run(&options.App{
-		Title:            "Commander G3 Panel",
+		Title:            appTitle,
 		Width:            900, // the page sets the height to fit the codecs
 		Height:           600,
 		MinWidth:         900,

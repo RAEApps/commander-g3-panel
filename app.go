@@ -71,7 +71,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	}
 	answer, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
 		Type:          runtime.QuestionDialog,
-		Title:         "Commander G3 Panel",
+		Title:         appTitle,
 		Message:       "In a call: " + strings.Join(names, ", ") + ". Are you sure you want to close?",
 		DefaultButton: "No",
 	})
