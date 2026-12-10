@@ -31,8 +31,8 @@ func TestCallHistory(t *testing.T) {
 		msgs []rptp.Message
 		want []string
 	}{
-		{"answered, then dropped", []rptp.Message{lineMsg(3), lineMsg(5), debugMsg("Connected @48000 Ans=1"), lineMsg(1), debugMsg("Disconnected: [3] Remote Disconnected")},
-			[]string{`IP 2 in=true 48000 "dropped" "Remote Disconnected" ended=true`}},
+		{"answered, then ended by far end", []rptp.Message{lineMsg(3), lineMsg(5), debugMsg("Connected @48000 Ans=1"), lineMsg(1), debugMsg("Disconnected: [3] Remote Disconnected")},
+			[]string{`IP 2 in=true 48000 "ended by far end" "Remote Disconnected" ended=true`}},
 		{"made, bitrate changed", []rptp.Message{lineMsg(4), lineMsg(5), debugMsg("Connected @48000 Ans=0"), debugMsg("Connected @64000 Ans=0")},
 			[]string{`IP 2 in=false 64000 "" "" ended=false`}},
 		{"bitrate first", []rptp.Message{debugMsg("Connected @24000 Ans=0"), lineMsg(5)},

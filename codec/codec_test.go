@@ -487,6 +487,7 @@ func TestDrops(t *testing.T) {
 		for _, state := range test.states {
 			c.handle(rptp.Message{Payload: []byte{0x8F, 5, 1, state}})
 		}
+		settle(c)
 		if len(c.snap.Drops) != test.want {
 			t.Errorf("%s: %+v", test.name, c.snap.Drops)
 		}
@@ -498,6 +499,7 @@ func TestDrops(t *testing.T) {
 		c.snap.Lines = newLines([]byte{2, 1, 0, 0, 0, 2}) // as on reconnecting
 		c.handle(rptp.Message{Payload: []byte{0x8F, 5, 1, state}})
 	}
+	settle(c)
 	if len(c.snap.Drops) != 1 || c.snap.Drops[0].Name != "IP 2" {
 		t.Errorf("after reconnecting: %+v", c.snap.Drops)
 	}
@@ -529,6 +531,7 @@ func TestFailedCalls(t *testing.T) {
 		for _, state := range test.states {
 			c.handle(rptp.Message{Payload: []byte{0x8F, 5, 1, state}})
 		}
+		settle(c)
 		var got []Drop
 		for _, d := range c.snap.Drops {
 			got = append(got, Drop{Name: d.Name, Failed: d.Failed})
@@ -548,7 +551,7 @@ func TestEndReasons(t *testing.T) {
 		msgs []rptp.Message
 		want string
 	}{
-		{"reason after", []rptp.Message{state(5), state(1), reason("Disconnected: [3] Remote Disconnected \n")}, "Remote Disconnected"},
+		{"reason after", []rptp.Message{state(5), state(1), reason("Disconnected: [11] Network error \n")}, "Network error"},
 		{"reason before", []rptp.Message{state(1), state(4), reason("Disconnected: [11] Network error\n"), state(1)}, "Network error"},
 		{"other text", []rptp.Message{state(5), state(1), reason("Connected @48000 Ans=1")}, ""},
 		{"from before the call", []rptp.Message{reason("Disconnected: [1] User Disconnected"), state(1), state(5), state(1)}, ""},
@@ -558,6 +561,7 @@ func TestEndReasons(t *testing.T) {
 		for _, m := range test.msgs {
 			c.handle(m)
 		}
+		settle(c)
 		var got string
 		if len(c.snap.Drops) > 0 {
 			got = c.snap.Drops[0].Reason
@@ -570,12 +574,49 @@ func TestEndReasons(t *testing.T) {
 	// A reason is for the call that just ended, not one that ends later.
 	c := New("tcp", "")
 	c.snap.Lines = newLines([]byte{2, 1, 0, 0, 0, 2})
-	c.handle(reason("Disconnected: [3] Remote Disconnected"))
+	c.handle(reason("Disconnected: [11] Network error"))
 	c.snap.lastReason.at = time.Now().Add(-time.Minute)
 	c.handle(state(5))
 	c.handle(state(1))
+	settle(c)
 	if len(c.snap.Drops) != 1 || c.snap.Drops[0].Reason != "" {
 		t.Errorf("stale reason used: %+v", c.snap.Drops)
+	}
+}
+
+// settle lets drops waiting for the codec's reason be alerted.
+func settle(c *Client) { c.snap.flushDrops(time.Now().Add(reasonTime)) }
+
+func TestFarEndHangUpsQuiet(t *testing.T) {
+	ended := func(text string) rptp.Message { return rptp.Message{Payload: append([]byte{0x94, 0x96}, text...)} }
+	state := func(s byte) rptp.Message { return rptp.Message{Payload: []byte{0x8F, 5, 1, s}} }
+	for _, test := range []struct {
+		name    string
+		msgs    []rptp.Message
+		alerted bool
+		outcome string
+	}{
+		{"reason after", []rptp.Message{state(5), state(1), ended("Disconnected: [3] Remote Disconnected")}, false, "ended by far end"},
+		{"reason before", []rptp.Message{state(5), ended("Disconnected: [2] Remote Disconnected"), state(1)}, false, "ended by far end"},
+		{"network error", []rptp.Message{state(5), state(1), ended("Disconnected: [11] Network error")}, true, "dropped"},
+		{"no reason", []rptp.Message{state(5), state(1)}, true, "dropped"},
+		{"failed, far end refused", []rptp.Message{state(4), state(1), ended("Disconnected: [3] Remote Disconnected")}, true, "failed"},
+	} {
+		c := New("tcp", "")
+		c.snap.Lines = newLines([]byte{2, 1, 0, 0, 0, 2})
+		for _, m := range test.msgs {
+			c.handle(m)
+		}
+		if c.snap.flushDrops(time.Now()) {
+			t.Errorf("%s: alerted before the reason could arrive", test.name)
+		}
+		settle(c)
+		if alerted := len(c.snap.Drops) > 0; alerted != test.alerted {
+			t.Errorf("%s: alerted %v, want %v: %+v", test.name, alerted, test.alerted, c.snap.Drops)
+		}
+		if n := len(c.snap.Calls); n != 1 || c.snap.Calls[0].Outcome != test.outcome {
+			t.Errorf("%s: history %+v, want outcome %q", test.name, c.snap.Calls, test.outcome)
+		}
 	}
 }
 

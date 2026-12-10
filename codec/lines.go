@@ -50,6 +50,10 @@ const reasonTime = 2 * time.Second
 // "Disconnected: [11] Network error".
 var endReason = regexp.MustCompile(`^Disconnected: \[\d+\] (.+)$`)
 
+// farEndHungUp is the codec's reason for a call that the far end hung up. Those
+// aren't alerted.
+const farEndHungUp = "Remote Disconnected"
+
 // Drop is a call that ended, or a call made that failed, without Hang Up being
 // pressed here.
 type Drop struct {
@@ -155,7 +159,6 @@ func (s *Snapshot) checkFailure(name string, line [2]byte, state byte) {
 		case time.Since(s.hungUp) < hangUpTime:
 			outcome = "cancelled"
 		default:
-			s.addEvent(name + ": call failed")
 			s.addDrop(name, true, why)
 		}
 		s.addCall(Call{Name: name, Incoming: incoming, Outcome: outcome, Reason: why, start: now, end: now})
@@ -184,17 +187,54 @@ func (s *Snapshot) checkDrop(name string, line [2]byte, state byte) {
 		s.endCall(name, "hung up here", why)
 		return
 	}
-	s.addEvent(name + ": call dropped")
 	s.endCall(name, "dropped", why)
 	s.addDrop(name, false, why)
 }
 
-// addDrop records a dropped or failed call, replacing any earlier one on that line.
+// addDrop records a dropped or failed call. Until the codec gives its reason, or
+// reasonTime passes, it isn't alerted, as the far end may just have hung up.
 func (s *Snapshot) addDrop(name string, failed bool, why string) {
 	now := time.Now()
 	d := Drop{Name: name, Time: now.Format("15:04:05"), Failed: failed, Reason: why, at: now}
-	s.Drops = slices.DeleteFunc(s.Drops, func(d Drop) bool { return d.Name == name })
+	if why != "" {
+		s.alertDrop(d)
+		return
+	}
+	s.pending = append(s.pending, d)
+}
+
+// alertDrop alerts a dropped or failed call, replacing any earlier one on that line,
+// unless the far end hung up.
+func (s *Snapshot) alertDrop(d Drop) {
+	if !d.Failed && d.Reason == farEndHungUp {
+		s.addEvent(d.Name + ": call ended by far end")
+		for i := len(s.Calls) - 1; i >= 0; i-- {
+			if c := &s.Calls[i]; c.Name == d.Name && c.Outcome != "" {
+				if c.Outcome == "dropped" {
+					c.Outcome = "ended by far end"
+				}
+				break
+			}
+		}
+		return
+	}
+	s.addEvent(d.Name + map[bool]string{true: ": call failed", false: ": call dropped"}[d.Failed])
+	s.Drops = slices.DeleteFunc(s.Drops, func(x Drop) bool { return x.Name == d.Name })
 	s.Drops = append(s.Drops, d)
+}
+
+// flushDrops alerts the drops that waited reasonTime for a reason, as of now,
+// reporting whether there were any.
+func (s *Snapshot) flushDrops(now time.Time) bool {
+	n := len(s.pending)
+	s.pending = slices.DeleteFunc(s.pending, func(d Drop) bool {
+		if now.Sub(d.at) < reasonTime {
+			return false
+		}
+		s.alertDrop(d)
+		return true
+	})
+	return len(s.pending) != n
 }
 
 // noteEndReason takes the codec's reason for a call ending from its message text. It
@@ -206,15 +246,17 @@ func (s *Snapshot) noteEndReason(text string) {
 	}
 	now := time.Now()
 	used := false
-	for i := len(s.Drops) - 1; i >= 0; i-- {
-		if d := &s.Drops[i]; d.Reason == "" && now.Sub(d.at) < reasonTime {
-			d.Reason, used = m[1], true
-			break
-		}
-	}
 	for i := len(s.Calls) - 1; i >= 0; i-- {
 		if c := &s.Calls[i]; c.Outcome != "" && c.Reason == "" && now.Sub(c.end) < reasonTime {
 			c.Reason, used = m[1], true
+			break
+		}
+	}
+	for i := len(s.pending) - 1; i >= 0; i-- {
+		if d := s.pending[i]; now.Sub(d.at) < reasonTime {
+			s.pending = slices.Delete(s.pending, i, i+1)
+			d.Reason, used = m[1], true
+			s.alertDrop(d)
 			break
 		}
 	}
