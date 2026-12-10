@@ -110,7 +110,7 @@ function codecPanel(address) {
   const poor = () => poorLines.filter(n => !quiet.includes(n));
   const dismissPoor = () => { quiet = poorLines; updateRing(); };
 
-  // Dropped calls stay in the banner until it's clicked.
+  // Dropped and failed calls stay in the banner until it's clicked.
   let drops = [];
   function setDrops(all) {
     const key = JSON.stringify(all);
@@ -120,7 +120,8 @@ function codecPanel(address) {
     updateRing();
     if (more && $('ringSound').checked) tones([[0, 440], [.3, 330], [.6, 440], [.9, 330]]);
   }
-  const dropped = () => drops.map(d => `${d.name} at ${d.time}`);
+  const dropped = () => drops.map(d => `${d.name} at ${d.time}${d.reason ? `: ${d.reason}` : ''}`);
+  const dropTitle = () => drops.every(d => d.failed) ? 'Call failed' : drops.some(d => d.failed) ? 'Call dropped or failed' : 'Call dropped';
 
   const inCall = () => lines.map(l => `${l.name}: ${l.state}`);
   const ringing = () => lines.filter(l => l.ringing).map(l => l.name);
@@ -389,7 +390,7 @@ function codecPanel(address) {
     setActive(false);
     root.remove();
   };
-  return { root, render, connect, disconnect, remove, setEntry, inCall, dropped, ringing, poor, dismissPoor, name: () => name.textContent };
+  return { root, render, connect, disconnect, remove, setEntry, inCall, dropped, dropTitle, ringing, poor, dismissPoor, name: () => name.textContent };
 }
 
 // The stack of codecs, and the phonebook they're chosen from.
@@ -430,7 +431,7 @@ function updateRing() {
   $('incoming').hidden = who.length + lost.length + weak.length === 0;
   $('incoming').replaceChildren(...who.map(p => action(`Incoming call: ${p.name()} (${p.ringing().join(', ')})`,
     () => p.root.scrollIntoView({ block: 'center' }))), ...lost.map(([address, p]) => {
-    const b = action(`Call dropped: ${p.name()} (${p.dropped().join(', ')}) ✕`, () => {
+    const b = action(`${p.dropTitle()}: ${p.name()} (${p.dropped().join('; ')}) ✕`, () => {
       p.root.scrollIntoView({ block: 'center' });
       App.DismissDrops(address);
     }, 'dropped');

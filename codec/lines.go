@@ -2,6 +2,7 @@ package codec
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"time"
 
@@ -42,10 +43,28 @@ const (
 // counting as dropped. The codec may ask which call to end first.
 const hangUpTime = 30 * time.Second
 
-// Drop is a call that ended without Hang Up being pressed here.
+// reasonTime is how far apart a call ending and the codec's reason for it may arrive.
+const reasonTime = 2 * time.Second
+
+// endReason matches the codec's reason for a call ending, such as
+// "Disconnected: [11] Network error".
+var endReason = regexp.MustCompile(`^Disconnected: \[\d+\] (.+)$`)
+
+// Drop is a call that ended, or a call made that failed, without Hang Up being
+// pressed here.
 type Drop struct {
-	Name string `json:"name"`
-	Time string `json:"time"`
+	Name   string `json:"name"`
+	Time   string `json:"time"`
+	Failed bool   `json:"failed"` // never connected
+	Reason string `json:"reason"` // the codec's, if known
+
+	at time.Time
+}
+
+// reason is the codec's reason for a call ending, kept until the line's state shows it.
+type reason struct {
+	text string
+	at   time.Time
 }
 
 // Line is one of the codec's connections.
@@ -93,10 +112,39 @@ func (s *Snapshot) setLine(kind, instance, state byte) bool {
 		if name != old && (old != "" || l.Active) {
 			s.addEvent(l.Name + ": " + name)
 		}
+		s.checkFailure(l.Name, [2]byte{kind, instance}, state)
 		s.checkDrop(l.Name, [2]byte{kind, instance}, state)
 		return true
 	}
 	return false
+}
+
+// checkFailure records a call made here, or elsewhere, ending without connecting.
+// Incoming calls that aren't answered don't count; they rang. Like calls, attempts are
+// remembered while the codec can't be reached.
+func (s *Snapshot) checkFailure(name string, line [2]byte, state byte) {
+	if s.trying == nil {
+		s.trying = map[[2]byte]bool{}
+	}
+	switch {
+	case int(state) >= len(stateNames):
+	case state == stateConnected || s.up[line]:
+		delete(s.trying, line)
+		s.lastReason = reason{} // it can't be for a call ending after this
+	case state == stateRinging:
+		s.trying[line] = true
+	case state > stateIdle:
+		if _, ok := s.trying[line]; !ok {
+			s.trying[line] = false
+		}
+	default:
+		incoming, ok := s.trying[line]
+		delete(s.trying, line)
+		if ok && !incoming && time.Since(s.hungUp) >= hangUpTime {
+			s.addEvent(name + ": call failed")
+			s.addDrop(name, true)
+		}
+	}
 }
 
 // checkDrop records a call dropping. Calls are remembered while the codec can't be
@@ -117,8 +165,36 @@ func (s *Snapshot) checkDrop(name string, line [2]byte, state byte) {
 		return
 	}
 	s.addEvent(name + ": call dropped")
+	s.addDrop(name, false)
+}
+
+// addDrop records a dropped or failed call, replacing any earlier one on that line.
+func (s *Snapshot) addDrop(name string, failed bool) {
+	now := time.Now()
+	d := Drop{Name: name, Time: now.Format("15:04:05"), Failed: failed, at: now}
+	if now.Sub(s.lastReason.at) < reasonTime {
+		d.Reason = s.lastReason.text
+		s.lastReason = reason{}
+	}
 	s.Drops = slices.DeleteFunc(s.Drops, func(d Drop) bool { return d.Name == name })
-	s.Drops = append(s.Drops, Drop{name, time.Now().Format("15:04:05")})
+	s.Drops = append(s.Drops, d)
+}
+
+// noteEndReason takes the codec's reason for a call ending from its message text. It
+// goes with the call that just ended, or else the next to end shortly.
+func (s *Snapshot) noteEndReason(text string) {
+	m := endReason.FindStringSubmatch(text)
+	if m == nil {
+		return
+	}
+	now := time.Now()
+	for i := len(s.Drops) - 1; i >= 0; i-- {
+		if d := &s.Drops[i]; d.Reason == "" && now.Sub(d.at) < reasonTime {
+			d.Reason = m[1]
+			return
+		}
+	}
+	s.lastReason = reason{m[1], now}
 }
 
 // DismissDrops clears the dropped calls.

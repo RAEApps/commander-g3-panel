@@ -477,7 +477,7 @@ func TestDrops(t *testing.T) {
 		{"dropped", []byte{5, 1}, time.Hour, 1},
 		{"dropped via disconnecting", []byte{5, 6, 1}, time.Hour, 1},
 		{"hung up", []byte{5, 6, 1}, time.Second, 0},
-		{"never answered", []byte{1, 3, 1, 2, 4, 1}, time.Hour, 0},
+		{"never answered", []byte{1, 3, 1, 3, 10, 4, 1}, time.Hour, 0},
 		{"still up", []byte{5, 7, 8, 99, 5}, time.Hour, 0},
 		{"twice", []byte{5, 1, 5, 1}, time.Hour, 1},
 	} {
@@ -504,6 +504,78 @@ func TestDrops(t *testing.T) {
 	c.DismissDrops()
 	if len(c.snap.Drops) != 0 {
 		t.Error("not dismissed")
+	}
+}
+
+func TestFailedCalls(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		states []byte
+		hungUp time.Duration // ago
+		want   []Drop
+	}{
+		{"failed", []byte{1, 4, 1}, time.Hour, []Drop{{Name: "IP 2", Failed: true}}},
+		{"failed while dialing", []byte{2, 9, 0}, time.Hour, []Drop{{Name: "IP 2", Failed: true}}},
+		{"failed after session", []byte{1, 4, 7, 6, 1}, time.Hour, []Drop{{Name: "IP 2", Failed: true}}},
+		{"cancelled", []byte{1, 4, 1}, time.Second, nil},
+		{"connected", []byte{1, 4, 7, 5}, time.Hour, nil},
+		{"connected, then dropped", []byte{1, 4, 7, 5, 7, 6, 1}, time.Hour, []Drop{{Name: "IP 2"}}},
+		{"missed incoming", []byte{1, 3, 10, 4, 1}, time.Hour, nil},
+		{"unknown state", []byte{1, 4, 99, 1}, time.Hour, []Drop{{Name: "IP 2", Failed: true}}},
+	} {
+		c := New("tcp", "")
+		c.snap.hungUp = time.Now().Add(-test.hungUp)
+		c.snap.Lines = newLines([]byte{2, 1, 0, 0, 0, 2})
+		for _, state := range test.states {
+			c.handle(rptp.Message{Payload: []byte{0x8F, 5, 1, state}})
+		}
+		var got []Drop
+		for _, d := range c.snap.Drops {
+			got = append(got, Drop{Name: d.Name, Failed: d.Failed})
+		}
+		if !slices.Equal(got, test.want) {
+			t.Errorf("%s: got %+v, want %+v", test.name, got, test.want)
+		}
+	}
+}
+
+func TestEndReasons(t *testing.T) {
+	ended := []byte{0x94, 0x96}
+	reason := func(text string) rptp.Message { return rptp.Message{Payload: append(ended, text...)} }
+	state := func(s byte) rptp.Message { return rptp.Message{Payload: []byte{0x8F, 5, 1, s}} }
+	for _, test := range []struct {
+		name string
+		msgs []rptp.Message
+		want string
+	}{
+		{"reason after", []rptp.Message{state(5), state(1), reason("Disconnected: [3] Remote Disconnected \n")}, "Remote Disconnected"},
+		{"reason before", []rptp.Message{state(1), state(4), reason("Disconnected: [11] Network error\n"), state(1)}, "Network error"},
+		{"other text", []rptp.Message{state(5), state(1), reason("Connected @48000 Ans=1")}, ""},
+		{"from before the call", []rptp.Message{reason("Disconnected: [1] User Disconnected"), state(1), state(5), state(1)}, ""},
+	} {
+		c := New("tcp", "")
+		c.snap.Lines = newLines([]byte{2, 1, 0, 0, 0, 2})
+		for _, m := range test.msgs {
+			c.handle(m)
+		}
+		var got string
+		if len(c.snap.Drops) > 0 {
+			got = c.snap.Drops[0].Reason
+		}
+		if got != test.want {
+			t.Errorf("%s: reason %q, want %q (%+v)", test.name, got, test.want, c.snap.Drops)
+		}
+	}
+
+	// A reason is for the call that just ended, not one that ends later.
+	c := New("tcp", "")
+	c.snap.Lines = newLines([]byte{2, 1, 0, 0, 0, 2})
+	c.handle(reason("Disconnected: [3] Remote Disconnected"))
+	c.snap.lastReason.at = time.Now().Add(-time.Minute)
+	c.handle(state(5))
+	c.handle(state(1))
+	if len(c.snap.Drops) != 1 || c.snap.Drops[0].Reason != "" {
+		t.Errorf("stale reason used: %+v", c.snap.Drops)
 	}
 }
 

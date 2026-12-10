@@ -62,10 +62,12 @@ type Snapshot struct {
 	Lines    []Line  `json:"lines"`
 	Events   []Event `json:"events"`
 
-	Drops   []Drop `json:"drops"`
-	onEvent func(text string)
-	up      map[[2]byte]bool // lines last seen connected, by type and instance
-	hungUp  time.Time        // when Hang Up was last pressed here
+	Drops      []Drop `json:"drops"`
+	onEvent    func(text string)
+	up         map[[2]byte]bool // lines last seen connected, by type and instance
+	trying     map[[2]byte]bool // lines setting up calls; true if incoming
+	lastReason reason           // for a call ending, if it came before the state did
+	hungUp     time.Time        // when Hang Up was last pressed here
 
 	rateStart time.Time // of the second that rateCount counts the events of
 	rateCount int
@@ -553,7 +555,10 @@ func (c *Client) handle(m rptp.Message) {
 		return
 	case cmdDebug:
 		if text := debugText(m.Payload[1:]); text != "" {
-			c.update(func(s *Snapshot) { s.addEvent("codec: " + text) })
+			c.update(func(s *Snapshot) {
+				s.addEvent("codec: " + text)
+				s.noteEndReason(text)
+			})
 		}
 		return
 	}
