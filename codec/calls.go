@@ -21,8 +21,8 @@ type Call struct {
 	Length   string `json:"length"` // how long it was up, such as "12:05"
 	Incoming bool   `json:"incoming"`
 	Bitrate  int    `json:"bitrate"` // bits a second; 0 if unknown
-	// Outcome is empty while the call is up, or else "hung up here", "dropped",
-	// "failed", "cancelled" (here, before it connected) or "missed".
+	// Outcome is empty while the call is up, or else "hung up here", "ended by far
+	// end", "dropped", "failed", "cancelled" (here, before it connected) or "missed".
 	Outcome string `json:"outcome"`
 	Reason  string `json:"reason"` // the codec's, if known
 

@@ -64,6 +64,7 @@ type Snapshot struct {
 
 	Drops         []Drop `json:"drops"`
 	Calls         []Call `json:"calls"` // the history, oldest first
+	pending       []Drop // waiting for the codec's reason before being alerted
 	onEvent       func(text string)
 	up            map[[2]byte]bool // lines last seen connected, by type and instance
 	trying        map[[2]byte]bool // lines setting up calls; true if incoming
@@ -451,6 +452,11 @@ func (c *Client) session(parent context.Context) error {
 				frame, nextFrame = nextFrame, (nextFrame+1)%15
 			}
 		case <-ticker.C:
+			c.mu.Lock()
+			if c.snap.flushDrops(time.Now()) {
+				c.dirty = true
+			}
+			c.mu.Unlock()
 			if time.Since(lastQuality) >= time.Second {
 				lastQuality = time.Now()
 				c.checkQuality()
