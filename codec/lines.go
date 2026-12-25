@@ -174,6 +174,7 @@ func (s *Snapshot) checkDrop(name string, line [2]byte, state byte) {
 		}
 		if !s.up[line] {
 			s.startCall(name)
+			s.lastUp, s.buzzed = time.Now(), time.Time{}
 		}
 		s.up[line] = true
 		return
