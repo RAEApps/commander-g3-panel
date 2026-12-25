@@ -32,6 +32,9 @@ Incoming, dropped, failed and poor-quality calls show in a banner, and sound thr
 If the window isn't in front, its taskbar button flashes until it is.
 Dropped and failed calls show the codec's reason, such as "Network error", when it gives one.
 A call the far end hangs up ("Remote Disconnected") isn't alerted; it's listed in the call history as ended by far end.
+The codec's buzzer is alerted too, unless a call is connecting or ringing. On codecs with Tieline's preset functions, someone
+at the far end can sound it by pressing **F2** then **0** quickly during a call. The codec doesn't say why its buzzer sounds, so
+during a call the app takes it for a page from the far end, though another alarm set up in ToolBox would look the same.
 A call is poor after 10 seconds under 70% in either direction (30% on phone lines). The app reads this
 from the codec's screen, so it can't tell while the codec's menus are open.
 Under each codec, **Levels, calls and codec messages** lists its last 50 calls since connecting, with their bitrates and how they ended.

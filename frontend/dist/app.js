@@ -127,6 +127,16 @@ function codecPanel(address) {
   const dropped = () => drops.map(d => `${d.name} at ${d.time}${d.reason ? `: ${d.reason}` : ''}`);
   const dropTitle = () => drops.every(d => d.failed) ? 'Call failed' : drops.some(d => d.failed) ? 'Call dropped or failed' : 'Call dropped';
 
+  // The codec's buzzer, which the far end can sound to page us, stays until it's clicked.
+  let buzz = { time: '' };
+  function setBuzz(b) {
+    if (b.time === buzz.time) return;
+    buzz = b;
+    updateRing();
+    if (b.time) attention();
+    if (b.time && $('ringSound').checked) tones([[0, 1047], [.3, 1047], [.6, 1047]]);
+  }
+
   const inCall = () => lines.map(l => `${l.name}: ${l.state}`);
   const ringing = () => lines.filter(l => l.ringing).map(l => l.name);
 
@@ -135,6 +145,7 @@ function codecPanel(address) {
     if (!on) {
       setLines([]);
       setDrops([]);
+      setBuzz({ time: '' });
     }
     go.textContent = on ? 'Disconnect' : 'Connect';
     setStatus(on ? 'connecting' : 'disconnected');
@@ -370,6 +381,7 @@ function codecPanel(address) {
     if (s.control !== control) setControl(s.control);
     setLines(s.status === 'connected' ? s.lines || [] : []);
     setDrops(s.drops || []);
+    setBuzz(s.buzz);
     device.textContent = s.deviceId;
     device.title = `Protocol ${s.version}`;
     const p = s.panel;
@@ -408,7 +420,7 @@ function codecPanel(address) {
     setActive(false);
     root.remove();
   };
-  return { root, render, connect, disconnect, remove, setEntry, inCall, dropped, dropTitle, ringing, poor, dismissPoor, name: () => name.textContent };
+  return { root, render, connect, disconnect, remove, setEntry, inCall, dropped, dropTitle, ringing, poor, dismissPoor, buzz: () => buzz, name: () => name.textContent };
 }
 
 // callText describes a call in the history.
@@ -424,7 +436,7 @@ function callText(c) {
 const panels = new Map();
 let book = { entries: [], stack: [] };
 
-// Incoming, dropped and poor calls show in a banner, and sound unless that's turned off.
+// Incoming, dropped and poor calls, and the buzzer, show in a banner, and sound unless that's turned off.
 // New ones flash the taskbar button if the window isn't in front.
 let audio, starting = false, ringTimer, wasRinging = false;
 const attention = () => App.Attention().catch(() => {});
@@ -457,12 +469,20 @@ function updateRing() {
   const who = [...panels.values()].filter(p => p.ringing().length);
   const lost = [...panels].filter(([, p]) => p.dropped().length);
   const weak = [...panels.values()].filter(p => p.poor().length);
-  $('incoming').hidden = who.length + lost.length + weak.length === 0;
+  const buzzes = [...panels].filter(([, p]) => p.buzz().time);
+  $('incoming').hidden = who.length + lost.length + weak.length + buzzes.length === 0;
   $('incoming').replaceChildren(...who.map(p => action(`Incoming call: ${p.name()} (${p.ringing().join(', ')})`,
     () => p.root.scrollIntoView({ block: 'center' }))), ...lost.map(([address, p]) => {
     const b = action(`${p.dropTitle()}: ${p.name()} (${p.dropped().join('; ')}) ✕`, () => {
       p.root.scrollIntoView({ block: 'center' });
       App.DismissDrops(address);
+    }, 'dropped');
+    b.title = 'Dismiss';
+    return b;
+  }), ...buzzes.map(([address, p]) => {
+    const b = action(`${p.buzz().inCall ? 'Page from the far end' : 'Codec buzzer'}: ${p.name()} at ${p.buzz().time} ✕`, () => {
+      p.root.scrollIntoView({ block: 'center' });
+      App.DismissBuzz(address);
     }, 'dropped');
     b.title = 'Dismiss';
     return b;

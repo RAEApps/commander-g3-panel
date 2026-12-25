@@ -64,6 +64,7 @@ type Snapshot struct {
 
 	Drops         []Drop `json:"drops"`
 	Calls         []Call `json:"calls"` // the history, oldest first
+	Buzz          Buzz   `json:"buzz"`
 	pending       []Drop // waiting for the codec's reason before being alerted
 	onEvent       func(text string)
 	up            map[[2]byte]bool // lines last seen connected, by type and instance
@@ -71,6 +72,8 @@ type Snapshot struct {
 	lastReason    reason           // for a call ending, if it came before the state did
 	lastConnected connectReport    // for a call connecting, likewise
 	hungUp        time.Time        // when Hang Up was last pressed here
+	lastUp        time.Time        // when a call last connected
+	buzzed        time.Time        // when the buzzer sounded, until its reason is known
 
 	rateStart time.Time // of the second that rateCount counts the events of
 	rateCount int
@@ -456,6 +459,9 @@ func (c *Client) session(parent context.Context) error {
 			if c.snap.flushDrops(time.Now()) {
 				c.dirty = true
 			}
+			if c.snap.flushBuzzer(time.Now()) {
+				c.dirty = true
+			}
 			c.mu.Unlock()
 			if time.Since(lastQuality) >= time.Second {
 				lastQuality = time.Now()
@@ -574,7 +580,11 @@ func (c *Client) handle(m rptp.Message) {
 	}
 	c.update(func(s *Snapshot) {
 		if d, ok := dmlData(m); ok {
-			if d[0] == dmlGetPots || d[0] == dmlCallState || s.Panel.apply(d) {
+			if d[0] == dmlBuzzer {
+				s.noteBuzzer(d, time.Now())
+				return
+			}
+			if d[0] == dmlGetPots || s.Panel.apply(d) {
 				return
 			}
 		}

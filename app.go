@@ -246,6 +246,16 @@ func (a *App) DismissDrops(address string) error {
 	return nil
 }
 
+// DismissBuzz clears a codec's buzzer alert.
+func (a *App) DismissBuzz(address string) error {
+	c, err := a.client(address)
+	if err != nil {
+		return err
+	}
+	c.DismissBuzz()
+	return nil
+}
+
 // disconnect stops a codec's connection, if any. It can take a while, so a.mu must not
 // be held, lest it hold up the other codecs.
 func (a *App) disconnect(address string) {
