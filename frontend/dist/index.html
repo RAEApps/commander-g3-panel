@@ -17,6 +17,10 @@
   .calls { display:flex; gap:6px; } .call { padding:1px 8px; border-radius:9px; background:#f6dca6; font-size:13px; white-space:nowrap; } .call.up { background:#bfe8cb; } .call.poor { background:#b45309; color:#fff; } .call.ringing { background:#c8151b; color:#fff; animation:ring 1s infinite; }
   @keyframes ring { 50% { opacity:.55; } }
   #about { width:min(520px,94vw); }
+  #help[open] { display:flex; flex-direction:column; height:90vh; } .help { flex:1; min-height:0; display:grid; grid-template-columns:200px 1fr; gap:20px; }
+  .help nav { display:flex; flex-direction:column; gap:2px; overflow:auto; font-size:13px; } .help nav a { padding:4px 6px; border-radius:4px; color:var(--text); text-decoration:none; } .help nav a:hover { background:#d9dbdd; }
+  .help article { overflow:auto; padding-right:12px; line-height:1.45; } .help h3 { font-size:16px; margin:22px 0 6px; } .help h3:first-child { margin-top:0; } .help p { margin:6px 0; } .help ul, .help ol { margin:6px 0; padding-left:22px; } .help li { margin:4px 0; }
+  .help dl { margin:6px 0; } .help dt { font-weight:600; margin-top:8px; } .help dd { margin:0 0 0 14px; } .help kbd { padding:0 5px; border:1px solid var(--line); border-radius:3px; background:#fff; font:12px Consolas,monospace; }
   header { display:flex; align-items:center; gap:12px; }
   #stack { display:flex; flex-direction:column; gap:12px; }
   .codec { background:#e3e4e5; border:2px solid var(--line); border-radius:6px; padding:6px; } .codec.control { border-color:var(--red); }
@@ -80,7 +84,7 @@
 </style>
 </head>
 <body>
-<header><button type="button" id="openBook">Codecs</button><button type="button" id="connectAll" hidden>Connect all</button><button type="button" id="disconnectAll" hidden>Disconnect all</button><label class="ringLabel"><input type="checkbox" id="ringSound">Alert sounds</label><button type="button" id="openAbout">Settings</button></header>
+<header><button type="button" id="openBook">Codecs</button><button type="button" id="connectAll" hidden>Connect all</button><button type="button" id="disconnectAll" hidden>Disconnect all</button><label class="ringLabel"><input type="checkbox" id="ringSound">Alert sounds</label><button type="button" id="openAbout">Settings</button><button type="button" id="openHelp" title="Help" aria-label="Help">?</button></header>
 <div id="incoming" role="alert" hidden></div>
 <div id="stack"></div>
 <p id="empty" class="dim" hidden>No codecs here yet. Click Codecs to add one.</p>
@@ -114,6 +118,175 @@
   <h3>About</h3>
   <p>Commander G3 Panel <span id="version"></span></p>
   <p>Controls Tieline Commander G3 TLR300B codecs. Unofficial: not made or endorsed by Tieline.</p>
+</dialog>
+<dialog id="help" aria-labelledby="helpTitle">
+  <header><h2 id="helpTitle">Help</h2><button type="button" id="closeHelp">Close</button></header>
+  <div class="help">
+  <nav aria-label="Help topics">
+    <a href="#h-start">Getting started</a>
+    <a href="#h-codecs">The codec list</a>
+    <a href="#h-connect">Connecting</a>
+    <a href="#h-control">Enabling control</a>
+    <a href="#h-panel">The front panel</a>
+    <a href="#h-keyboard">Keyboard and mouse</a>
+    <a href="#h-calls">Making and ending calls</a>
+    <a href="#h-badges">Call badges and quality</a>
+    <a href="#h-alerts">Alerts</a>
+    <a href="#h-paging">Paging the far end</a>
+    <a href="#h-details">Levels, calls and messages</a>
+    <a href="#h-hotkeys">Hotkey hints and lights</a>
+    <a href="#h-settings">Settings, backups and logs</a>
+    <a href="#h-trouble">Troubleshooting</a>
+  </nav>
+  <article>
+    <h3 id="h-start">Getting started</h3>
+    <p>This app shows the front panels of Tieline Commander G3 rack codecs and lets you operate them over the network.</p>
+    <ol>
+      <li>Click <b>Codecs</b>, enter a name and the codec's IP address, and click <b>Save and add</b>. The codec appears in the window and connects.</li>
+      <li>Watch its screen, meters and calls. You can't change anything on the codec yet.</li>
+      <li>Tick <b>Enable control</b> when you want to press its buttons.</li>
+    </ol>
+
+    <h3 id="h-codecs">The codec list</h3>
+    <p><b>Codecs</b> opens the list of codecs this app knows. It's separate from the phonebook inside each codec.</p>
+    <dl>
+      <dt>Name, IP address</dt><dd>Required. Each IP address can be listed once.</dd>
+      <dt>Connection</dt><dd>Use <b>TCP</b> unless you have a reason not to. <b>UDP</b> has only been tested for monitoring.</dd>
+      <dt>Location, Contact, Notes</dt><dd>Optional. The location shows beside the codec's name; rest the mouse on it to see the contact and notes.</dd>
+      <dt>Hotkeys</dt><dd>See <a href="#h-hotkeys">Hotkey hints and lights</a>.</dd>
+      <dt>Test connection</dt><dd>Connects briefly to the address you typed and shows the model it finds.</dd>
+      <dt>Add</dt><dd>Shows a listed codec in the window and connects to it. The <b>✕</b> on a codec's panel disconnects it and takes it off the window, but keeps it in the list.</dd>
+      <dt>Edit</dt><dd>Disconnect before changing a codec's IP address or connection type.</dd>
+      <dt>Delete</dt><dd>Click it, then click <b>Confirm?</b> within 3 seconds. This disconnects the codec too.</dd>
+      <dt>Import, Export</dt><dd>Export saves the list to a file. Import adds the codecs in such a file to your list, skipping any already there.</dd>
+    </dl>
+
+    <h3 id="h-connect">Connecting</h3>
+    <p>Each codec has a <b>Connect</b> or <b>Disconnect</b> button. With two or more codecs in the window, <b>Connect all</b> and <b>Disconnect all</b> appear at the top.</p>
+    <ul>
+      <li>Connecting or disconnecting this app doesn't start or end the codec's calls. If a codec is in a call, the app asks before you disconnect from it or close the window.</li>
+      <li>If the connection is lost, the panel fades and the app tries again every few seconds until it's back.</li>
+      <li>Codecs still connected when you close the app reconnect when it next starts, without control.</li>
+      <li>Over TCP, a codec takes one controller at a time. Nobody else can use this app, Tieline's own controller or ToolBox on it over TCP while you're connected, so disconnect when you're done if others need it.</li>
+    </ul>
+
+    <h3 id="h-control">Enabling control</h3>
+    <p>Every connection starts by only monitoring, so you can't change a codec by accident. Tick <b>Enable control</b> to make its buttons, knobs and menu selector work. The panel's border turns red while control is on.</p>
+    <ul>
+      <li>Control turns off by itself if the connection is lost. Tick it again once you're back.</li>
+      <li>Buttons act on the real codec at once. The input buttons and talkback can change what's on air.</li>
+      <li>If the network fails as you press something, the app never sends that press again later. Check the codec's screen before pressing again.</li>
+    </ul>
+
+    <h3 id="h-panel">The front panel</h3>
+    <p>The panel works like the real one. What some buttons do depends on how your codec is set up.</p>
+    <dl>
+      <dt>Screen</dt><dd>The codec's own 4-line screen, live.</dd>
+      <dt>Meters</dt><dd>Four level meters. The label above each shows what it's measuring, such as <b>In 01</b> for input 1 or <b>De 01</b> for audio decoded from the far end.</dd>
+      <dt>Input buttons (below the meters)</dt><dd>Click to turn that input on or off; it's lit when on. Hold for 2 seconds to set its level: the button stays down and the codec shows its level screen, where the menu selector changes the level. Click the button again to let it go.</dd>
+      <dt>PPM SELECT</dt><dd>Changes what the meters show. Click once to press it and again to release it, so that you can use other buttons while it's down.</dd>
+      <dt>TALKBACK</dt><dd>Hold it down to talk; it stops when you let go, or if you switch to another window.</dd>
+      <dt>HEADPHONE knobs</dt><dd><b>SEND/RTRN</b> balances what you're sending against what you're receiving, and <b>VOLUME</b> sets the level. They affect only the headphones, not the program audio. A knob with no orange pointer can't be moved until the codec reports its position.</dd>
+      <dt>Softkeys 1 to 4 (below the screen)</dt><dd>Do whatever the bottom line of the screen says above them.</dd>
+      <dt>Hotkeys H1 to H4</dt><dd>Do whatever your codec is programmed to do. They stay pressed for as long as you hold them.</dd>
+      <dt>Menu selector</dt><dd>Click its arrows to move through a menu, and its centre to select. You can also roll the mouse wheel over it or the screen.</dd>
+      <dt>ENTER DIAL</dt><dd>Dials the number shown, or accepts what you've typed.</dd>
+      <dt>CLEAR</dt><dd>Goes back one screen, or deletes the last character you typed.</dd>
+      <dt>ANSWER, HANG UP</dt><dd>See <a href="#h-calls">Making and ending calls</a>.</dd>
+      <dt>MEMORY</dt><dd>Recalls an entry from the codec's own phonebook, for speed dialing.</dd>
+      <dt>STORE</dt><dd>Presses the codec's STORE button.</dd>
+      <dt>F1, F2</dt><dd>Press one, then a digit straight after, to run a function programmed in the codec.</dd>
+    </dl>
+    <p>Functions, hotkeys and other settings are programmed with Tieline's ToolBox software, not this app.</p>
+
+    <h3 id="h-keyboard">Keyboard and mouse</h3>
+    <p>With control on, click a codec's panel first. A blue outline shows which one you're typing on.</p>
+    <table>
+      <thead><tr><th>Key or action</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><kbd>0</kbd> to <kbd>9</kbd>, <kbd>*</kbd>, <kbd>#</kbd></td><td>The same keys on the keypad</td></tr>
+        <tr><td><kbd>Enter</kbd></td><td>ENTER DIAL</td></tr>
+        <tr><td><kbd>Backspace</kbd> or <kbd>Delete</kbd></td><td>CLEAR</td></tr>
+        <tr><td>Mouse wheel over the screen or menu selector</td><td>Turns the menu selector</td></tr>
+        <tr><td>Drag a headphone knob up or down, or roll the wheel over it</td><td>Turns the knob</td></tr>
+        <tr><td>Arrow keys on a knob</td><td>Turns the knob a little</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Closes a window such as this one</td></tr>
+      </tbody>
+    </table>
+
+    <h3 id="h-calls">Making and ending calls</h3>
+    <p><b>To make a call:</b></p>
+    <ol>
+      <li>Tick <b>Enable control</b>.</li>
+      <li>On the codec's main screen, turn the menu selector until the brackets <b>[ ]</b> are around the connection you want, such as IP1 or POTS1.</li>
+      <li>Type the number. For the dots in an IP address, type <kbd>*</kbd>: 192*168*0*51.</li>
+      <li>Click <b>ENTER DIAL</b>.</li>
+    </ol>
+    <p><b>To answer a call:</b> click <b>ANSWER</b>. Codecs set to answer automatically do it themselves.</p>
+    <p><b>To hang up:</b> click <b>HANG UP</b>, then click <b>Confirm?</b> within 3 seconds. The codec may then ask <b>Hangup Now?</b> on its screen; click the softkey under <b>Yes</b>.</p>
+
+    <h3 id="h-badges">Call badges and quality</h3>
+    <p>Each call shows as a badge beside the codec's name, such as <b>IP 1: Connected · 48 kbps · S99 R99</b>. That's the connection, its state, its bitrate, and its quality.</p>
+    <ul>
+      <li>Quality is a percentage in each direction, as shown on the codec's screen: <b>S</b> (or <b>L</b>) is this end, and <b>R</b> is the far end.</li>
+      <li>A green badge is a call that's up, yellow is one being set up or ended, flashing red is ringing, and orange is poor quality.</li>
+      <li>A call is poor after 10 seconds under 70% in either direction, or under 30% on a phone line (POTS). It's good again after 10 seconds above that.</li>
+      <li>The app reads quality from the codec's screen, so it can't tell while the codec's menus are open.</li>
+    </ul>
+
+    <h3 id="h-alerts">Alerts</h3>
+    <p>Alerts show as buttons in a banner at the top. Click one to go to that codec. If the app isn't in front, its taskbar button flashes until it is.</p>
+    <dl>
+      <dt>Incoming call</dt><dd>Sounds until the call is answered or stops ringing.</dd>
+      <dt>Call dropped</dt><dd>A call ended without anyone hanging up. It shows the codec's reason, such as "Network error", if it gave one.</dd>
+      <dt>Call failed</dt><dd>A call made from this codec never connected.</dd>
+      <dt>Poor call quality</dt><dd>Goes away when the call improves or ends.</dd>
+      <dt>Page from the far end, Codec buzzer</dt><dd>The codec's buzzer sounded. See <a href="#h-paging">Paging the far end</a>.</dd>
+    </dl>
+    <p>All but incoming calls have a <b>✕</b>; clicking them dismisses them. Calls you hang up, or the far end hangs up, don't raise an alert.</p>
+    <p>Untick <b>Alert sounds</b> to silence them all; the banner and taskbar still work. Sounds play through this PC's speakers. Alerts come only from codecs you're connected to.</p>
+
+    <h3 id="h-paging">Paging the far end</h3>
+    <p>During a call between codecs with Tieline's preset functions, press <b>F2</b> then <b>0</b> quickly, within about half a second, to sound the buzzer on the other codec. If someone there has this app connected to it, they'll see <b>Page from the far end</b>.</p>
+    <p>A codec doesn't say why its buzzer sounded. During a call the app assumes it's a page, but another alarm set up in ToolBox would look the same. Outside a call it shows as <b>Codec buzzer</b>.</p>
+
+    <h3 id="h-details">Levels, calls and messages</h3>
+    <p>Click <b>Levels, calls and codec messages</b> under a codec to see:</p>
+    <ul>
+      <li><b>Levels:</b> the input level, headphone volume and balance settings, from 0 to 255. A dash means the codec hasn't reported it.</li>
+      <li><b>Calls:</b> the last 50 since connecting, newest first: when each started, in or out, how long it lasted, its bitrate and how it ended.</li>
+      <li><b>Messages:</b> what the codec has reported and which buttons were pressed here, newest first.</li>
+    </ul>
+    <p>A call can end as <b>hung up here</b>, <b>ended by far end</b>, <b>dropped</b>, <b>failed</b>, <b>cancelled</b> (hung up here before it connected) or <b>missed</b> (it rang but wasn't answered). Both lists start afresh each time you connect; the <a href="#h-settings">logs</a> keep them.</p>
+
+    <h3 id="h-hotkeys">Hotkey hints and lights</h3>
+    <p>The app can't tell what your hotkeys do, but you can add reminders. In <b>Codecs</b>, click <b>Edit</b> on a codec and open <b>Hotkeys</b>:</p>
+    <ul>
+      <li><b>Hint when lit</b> and <b>Hint when not lit</b> show when you rest the mouse on that hotkey.</li>
+      <li>A codec doesn't say which hotkeys were already lit when the app connects. If one is set to light during calls, tick <b>Lights during calls</b> so that it shows correctly.</li>
+    </ul>
+
+    <h3 id="h-settings">Settings, backups and logs</h3>
+    <dl>
+      <dt>Export settings</dt><dd>Saves your codec list, hotkey hints, the codecs in the window and the alert sound choice to a file, as a backup or for another PC.</dd>
+      <dt>Import settings</dt><dd>Replaces all of those with the ones in a file, and disconnects from every codec first. Codecs don't connect until you tell them to. To add codecs without replacing anything, use <b>Import</b> in <b>Codecs</b>.</dd>
+      <dt>Open log folder</dt><dd>Each day's log lists calls, codec messages, connections and the buttons pressed in this app. Logs are kept for 90 days.</dd>
+    </dl>
+    <p>These files hold this app's settings, not the codec's own. Use Tieline's ToolBox to back up a codec. Exported files and logs can contain IP addresses and contact details, so take care who you share them with.</p>
+
+    <h3 id="h-trouble">Troubleshooting</h3>
+    <dl>
+      <dt>"Codec refused the connection"</dt><dd>Another controller is probably connected to it: this app on another PC, Tieline's controller, or ToolBox. Disconnect that one; this app keeps trying.</dd>
+      <dt>It never connects</dt><dd>Check the IP address and that the codec is on. This PC must be able to reach it on port 5550. Try <b>Test connection</b> in <b>Codecs</b>.</dd>
+      <dt>The buttons do nothing</dt><dd>Tick <b>Enable control</b>. If it's greyed out, the codec isn't connected.</dd>
+      <dt>Typing does nothing</dt><dd>Click the codec's panel first, with control on.</dd>
+      <dt>"It may be stuck down on the codec"</dt><dd>The connection was lost while a button was down. Reconnect, then press and release that button, or check the codec itself.</dd>
+      <dt>No sound for alerts</dt><dd>Check that <b>Alert sounds</b> is ticked, and this PC's volume.</dd>
+      <dt>No quality shows on a call</dt><dd>Close the codec's menus. Its screen must be showing the call.</dd>
+      <dt>Is it safe on the internet?</dt><dd>No. We haven't found any login on the codec's control port (5550), so anyone who can reach it may be able to control the codec. Keep it behind a firewall or VPN.</dd>
+    </dl>
+  </article>
+  </div>
 </dialog>
 <script src="controls.js"></script>
 <script src="app.js"></script>

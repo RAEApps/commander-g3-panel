@@ -4,6 +4,7 @@
 
 A Windows app for monitoring and controlling Tieline Commander G3 rack codecs over IP. It shows
 the codec's front panel, and its keypad and menu selector work the menus and make and answer calls.
+Click **?** in the app for help on every feature.
 
 Unofficial: not made or endorsed by Tieline. Tested only on a TLR300B.
 

@@ -694,6 +694,8 @@ $('openAbout').addEventListener('click', async () => {
   $('settingsResult').hidden = true;
   $('about').showModal();
 });
+$('openHelp').addEventListener('click', () => $('help').showModal());
+$('closeHelp').addEventListener('click', () => $('help').close());
 $('closeAbout').addEventListener('click', () => $('about').close());
 $('closeBook').addEventListener('click', () => $('phonebook').close());
 
